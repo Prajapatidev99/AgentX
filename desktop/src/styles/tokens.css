@@ -1,0 +1,81 @@
+/* Baroworks-inspired Minimalist Monochrome Token System (oklch) */
+:root {
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Cascadia Code', Consolas, monospace;
+
+  --color-success: #22c55e;
+  --color-success-soft: rgba(34, 197, 94, 0.12);
+  --color-warning: #f59e0b;
+  --color-warning-soft: rgba(245, 158, 11, 0.12);
+  --color-error: #ef4444;
+  --color-error-soft: rgba(239, 68, 68, 0.12);
+
+  --radius-sm: 8px;
+  --radius-md: 11px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
+
+  --sidebar-width: 244px;
+  --sidebar-collapsed-width: 68px;
+  --activity-width: 336px;
+
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --transition-fast: 150ms var(--ease-out-expo);
+  --transition-med: 260ms var(--ease-out-expo);
+}
+
+html[data-theme='dark'] {
+  color-scheme: dark;
+  --bg-main: oklch(0 0 0);
+  --bg-secondary: oklch(0.08 0 0);
+  --bg-card: oklch(0.14 0 0);
+  --bg-card-elevated: oklch(0.17 0 0);
+  --bg-muted: oklch(0.22 0 0);
+  --bg-glass: rgba(10, 10, 10, 0.78);
+  --bg-input: oklch(0.10 0 0);
+  --bg-hover: rgba(255, 255, 255, 0.055);
+  --bg-active: rgba(255, 255, 255, 0.1);
+
+  --primary: oklch(1 0 0);
+  --primary-foreground: oklch(0 0 0);
+  --primary-hover: oklch(0.9 0 0);
+
+  --text-main: oklch(1 0 0);
+  --text-secondary: oklch(0.72 0 0);
+  --text-muted: oklch(0.55 0 0);
+
+  --border-subtle: oklch(0.24 0 0);
+  --border-strong: oklch(0.34 0 0);
+  --ring-focus: rgba(255, 255, 255, 0.24);
+
+  --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.03), 0 12px 28px -16px rgba(0, 0, 0, 0.85);
+  --shadow-composer: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 20px 44px -24px rgba(0, 0, 0, 0.9);
+}
+
+html[data-theme='light'] {
+  color-scheme: light;
+  --bg-main: oklch(0.99 0 0);
+  --bg-secondary: oklch(0.97 0 0);
+  --bg-card: oklch(1 0 0);
+  --bg-card-elevated: oklch(0.985 0 0);
+  --bg-muted: oklch(0.94 0 0);
+  --bg-glass: rgba(252, 252, 252, 0.84);
+  --bg-input: oklch(0.975 0 0);
+  --bg-hover: rgba(0, 0, 0, 0.045);
+  --bg-active: rgba(0, 0, 0, 0.075);
+
+  --primary: oklch(0 0 0);
+  --primary-foreground: oklch(1 0 0);
+  --primary-hover: oklch(0.22 0 0);
+
+  --text-main: oklch(0 0 0);
+  --text-secondary: oklch(0.44 0 0);
+  --text-muted: oklch(0.56 0 0);
+
+  --border-subtle: oklch(0.92 0 0);
+  --border-strong: oklch(0.84 0 0);
+  --ring-focus: rgba(0, 0, 0, 0.16);
+
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04), 0 10px 24px -16px rgba(0, 0, 0, 0.1);
+  --shadow-composer: 0 1px 3px rgba(0, 0, 0, 0.04), 0 18px 38px -22px rgba(0, 0, 0, 0.14);
+}

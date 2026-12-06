@@ -1,0 +1,357 @@
+from __future__ import annotations
+
+import asyncio
+import re
+import uuid
+from datetime import datetime, timezone
+from typing import Any
+
+from backend.agent.error_recovery import error_recovery
+from backend.agent.memory import agent_memory
+from backend.agent.planner import TaskPlan, planner
+from backend.agent.verification import verification_manager
+from backend.ai.provider import AIProviderError
+from backend.config import get_settings
+from backend.database.connection import db
+from backend.extraction.extractor import ExtractedPageData, extractor
+from backend.search.search_manager import search_manager
+
+URL_RE = re.compile(r"https?://[^\s,]+")
+
+
+class TaskManager:
+    """Coordinates async task planning, parallel bounded extraction, verification, and WS updates."""
+
+    def __init__(self) -> None:
+        self._running_jobs: dict[str, asyncio.Task[None]] = {}
+        self._pause_events: dict[str, asyncio.Event] = {}
+        self._ws_clients: set[Any] = set()
+
+    def register_ws(self, ws: Any) -> None:
+        self._ws_clients.add(ws)
+
+    def unregister_ws(self, ws: Any) -> None:
+        self._ws_clients.discard(ws)
+
+    async def _broadcast(self, event: dict[str, Any]) -> None:
+        dead = []
+        for ws in list(self._ws_clients):
+            try:
+                await ws.send_json(event)
+            except Exception:
+                dead.append(ws)
+        for ws in dead:
+            self._ws_clients.discard(ws)
+
+    async def _log(self, task_id: str, step: str, message: str, level: str = "info") -> None:
+        now = datetime.now(timezone.utc).isoformat()
+        await db.append_task_log(task_id, step, message, level, now)
+        await self._broadcast(
+            {
+                "type": "task_log",
+                "task_id": task_id,
+                "step": step,
+                "message": message,
+                "level": level,
+                "timestamp": now,
+            }
+        )
+
+    async def start_task(
+        self,
+        instruction: str,
+        *,
+        engine: str = "chromium",
+        provider_id: str | None = None,
+        model: str | None = None,
+        base_url: str | None = None,
+        save_to_memory: bool = True,
+    ) -> dict[str, Any]:
+        task_id = f"task-{uuid.uuid4().hex[:10]}"
+        now = datetime.now(timezone.utc).isoformat()
+        record = {
+            "id": task_id,
+            "instruction": instruction.strip(),
+            "status": "Pending",
+            "engine": engine,
+            "plan": None,
+            "visited_urls": [],
+            "extracted_data": [],
+            "result": None,
+            "error_message": None,
+            "requires_user_action": False,
+            "user_action_reason": None,
+            "created_at": now,
+            "started_at": now,
+            "completed_at": None,
+        }
+        await db.create_task(record)
+
+        pause_ev = asyncio.Event()
+        pause_ev.set()
+        self._pause_events[task_id] = pause_ev
+
+        job = asyncio.create_task(
+            self._execute_task(
+                task_id,
+                instruction.strip(),
+                engine=engine,
+                provider_id=provider_id,
+                model=model,
+                base_url=base_url,
+                save_to_memory=save_to_memory,
+            )
+        )
+        self._running_jobs[task_id] = job
+        return record
+
+    async def _wait_if_paused(self, task_id: str) -> None:
+        ev = self._pause_events.get(task_id)
+        if ev is not None:
+            await ev.wait()
+
+    async def pause_task(self, task_id: str) -> bool:
+        ev = self._pause_events.get(task_id)
+        if ev is None:
+            return False
+        ev.clear()
+        await db.update_task(task_id, {"status": "Waiting for User", "user_action_reason": "Paused by user"})
+        await self._log(task_id, "pause", "Task paused by user.")
+        await self._broadcast({"type": "task_status", "task_id": task_id, "status": "Waiting for User"})
+        return True
+
+    async def resume_task(self, task_id: str) -> bool:
+        ev = self._pause_events.get(task_id)
+        if ev is None:
+            return False
+        await db.update_task(
+            task_id, {"status": "Running", "requires_user_action": False, "user_action_reason": None}
+        )
+        ev.set()
+        await self._log(task_id, "resume", "Task resumed by user.")
+        await self._broadcast({"type": "task_status", "task_id": task_id, "status": "Running"})
+        return True
+
+    async def cancel_task(self, task_id: str) -> bool:
+        job = self._running_jobs.get(task_id)
+        if job and not job.done():
+            job.cancel()
+        await db.update_task(
+            task_id,
+            {
+                "status": "Cancelled",
+                "completed_at": datetime.now(timezone.utc).isoformat(),
+            },
+        )
+        await self._log(task_id, "cancel", "Task cancelled by user.", level="warning")
+        await self._broadcast({"type": "task_status", "task_id": task_id, "status": "Cancelled"})
+        return True
+
+    async def _execute_task(
+        self,
+        task_id: str,
+        instruction: str,
+        *,
+        engine: str,
+        provider_id: str | None,
+        model: str | None,
+        base_url: str | None,
+        save_to_memory: bool,
+    ) -> None:
+        try:
+            await db.update_task(task_id, {"status": "Planning"})
+            await self._broadcast({"type": "task_status", "task_id": task_id, "status": "Planning"})
+            await self._log(task_id, "planning", "Generating structured execution plan...")
+
+            plan: TaskPlan
+            ai_available = True
+            try:
+                plan = await planner.create_plan(
+                    instruction,
+                    provider_id=provider_id,
+                    model=model,
+                    base_url=base_url,
+                )
+            except AIProviderError as exc:
+                decision = error_recovery.classify(exc)
+                await self._log(
+                    task_id,
+                    "planning",
+                    f"AI Planner unavailable ({decision.message}); running deterministic web extraction fallback without AI synthesis.",
+                    level="warning",
+                )
+                ai_available = False
+                explicit_urls = URL_RE.findall(instruction)
+                plan = TaskPlan(
+                    objective=instruction[:160],
+                    search_queries=[] if explicit_urls else [instruction[:140]],
+                    target_urls=explicit_urls,
+                    extraction_fields=["title", "prices", "contacts"],
+                    steps=[],
+                    used_ai=False,
+                    planner_note=f"Fallback web extraction only ({decision.message})",
+                )
+
+            await db.update_task(task_id, {"status": "Running", "plan": plan.model_dump()})
+            await self._broadcast(
+                {"type": "task_plan", "task_id": task_id, "plan": plan.model_dump(), "status": "Running"}
+            )
+            await self._wait_if_paused(task_id)
+
+            candidate_urls: list[str] = list(plan.target_urls)
+            for query in plan.search_queries[:2]:
+                await self._log(task_id, "search", f"Searching public web for: {query}")
+                results = await search_manager.search_web(query, max_results=4)
+                candidate_urls.extend(r.url for r in results)
+
+            urls = search_manager.deduplicate_urls(candidate_urls)[:6]
+            if not urls:
+                raise RuntimeError("No accessible target URLs or search results were found for this query.")
+
+            await self._log(task_id, "extract", f"Collecting data from {len(urls)} source(s)...")
+            await self._wait_if_paused(task_id)
+
+            semaphore = asyncio.Semaphore(get_settings().max_concurrent_browsers)
+
+            async def _fetch_one(u: str) -> ExtractedPageData:
+                async with semaphore:
+                    await self._wait_if_paused(task_id)
+                    await self._log(task_id, "visit", f"Inspecting {u}")
+                    return await extractor.extract_url(u, use_browser=False, engine=engine)
+
+            extracted_pages = await asyncio.gather(*(_fetch_one(u) for u in urls))
+            visited_urls = [p.url for p in extracted_pages]
+
+            # Check if any page hit an auth/CAPTCHA gate exclusively with zero valid sources
+            valid_pages = [p for p in extracted_pages if p.error is None]
+            if not valid_pages:
+                first_err = extracted_pages[0].error or "All target websites failed to load."
+                raise RuntimeError(first_err)
+
+            ai_analysis: dict[str, Any] | None = None
+            if ai_available:
+                await self._log(task_id, "analyze", "Synthesizing extracted data with AI provider...")
+                sources_payload = [
+                    {
+                        "url": p.url,
+                        "title": p.title,
+                        "headings": p.headings[:6],
+                        "prices": p.prices[:8],
+                        "emails": p.emails[:4],
+                        "phones": p.phones[:4],
+                        "tables": p.tables[:2],
+                        "excerpt": p.text_content[:1800],
+                    }
+                    for p in valid_pages
+                ]
+                try:
+                    ai_analysis = await planner.synthesize_findings(
+                        instruction,
+                        sources_payload,
+                        provider_id=provider_id,
+                        model=model,
+                        base_url=base_url,
+                    )
+                except AIProviderError as exc:
+                    await self._log(
+                        task_id,
+                        "analyze",
+                        f"AI synthesis skipped due to provider error: {exc}",
+                        level="warning",
+                    )
+
+            verified = verification_manager.verify(extracted_pages, ai_analysis)
+            final_result = {
+                "objective": plan.objective,
+                "used_ai": bool(ai_analysis),
+                "summary": (
+                    ai_analysis.get("summary")
+                    if ai_analysis and ai_analysis.get("summary")
+                    else f"Extracted verified data from {len(valid_pages)} source(s). AI synthesis unavailable ({plan.planner_note})."
+                ),
+                "comparison": verified["comparison"],
+                "key_findings": verified["verified_findings"],
+                "sources": verified["verified_sources"],
+                "failed_sources": verified["failed_sources"],
+                "limitations": verified["limitations"],
+                "conclusion": (
+                    ai_analysis.get("conclusion")
+                    if ai_analysis and ai_analysis.get("conclusion")
+                    else "Review extracted source tables and links above."
+                ),
+            }
+
+            extracted_preview = [
+                {"title": p.title, "url": p.url, "prices": p.prices, "emails": p.emails}
+                for p in valid_pages
+            ]
+
+            await db.update_task(
+                task_id,
+                {
+                    "status": "Completed",
+                    "visited_urls": visited_urls,
+                    "extracted_data": extracted_preview,
+                    "result": final_result,
+                    "completed_at": datetime.now(timezone.utc).isoformat(),
+                },
+            )
+            await self._log(task_id, "complete", "Task completed.")
+            await self._broadcast(
+                {
+                    "type": "task_completed",
+                    "task_id": task_id,
+                    "status": "Completed",
+                    "result": final_result,
+                }
+            )
+
+            if save_to_memory:
+                try:
+                    await agent_memory.save_memory(
+                        category="research",
+                        title=plan.objective,
+                        content={
+                            "summary": final_result["summary"],
+                            "sources": final_result["sources"],
+                        },
+                        source_task_id=task_id,
+                    )
+                except Exception:
+                    pass
+
+        except asyncio.CancelledError:
+            await db.update_task(
+                task_id,
+                {"status": "Cancelled", "completed_at": datetime.now(timezone.utc).isoformat()},
+            )
+        except Exception as exc:
+            decision = error_recovery.classify(exc)
+            next_status = "Waiting for User" if decision.requires_user_action else "Failed"
+            await db.update_task(
+                task_id,
+                {
+                    "status": next_status,
+                    "error_message": decision.message,
+                    "requires_user_action": decision.requires_user_action,
+                    "user_action_reason": decision.user_reason,
+                    "completed_at": None
+                    if decision.requires_user_action
+                    else datetime.now(timezone.utc).isoformat(),
+                },
+            )
+            await self._log(task_id, "error", decision.message, level="error")
+            await self._broadcast(
+                {
+                    "type": "task_failed",
+                    "task_id": task_id,
+                    "status": next_status,
+                    "error": decision.message,
+                }
+            )
+        finally:
+            self._running_jobs.pop(task_id, None)
+            self._pause_events.pop(task_id, None)
+
+
+task_manager = TaskManager()

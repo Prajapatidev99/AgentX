@@ -1,0 +1,429 @@
+import React, { useState } from 'react';
+import {
+  Activity,
+  Camera,
+  CheckCircle2,
+  Circle,
+  Compass,
+  ExternalLink,
+  FileSearch,
+  Sparkles,
+  Square,
+} from 'lucide-react';
+import type {
+  AgentActivityState,
+  BrowserTabState,
+  PageInspectionResult,
+  UserPreferences,
+} from '@shared/types/agentx';
+import { backendClient } from '@/services/backendClient';
+import { SpinnerSvg } from '@/components/Common/Icons';
+
+interface ActivityPanelProps {
+  activity: AgentActivityState;
+  activeTab: BrowserTabState | null;
+  preferences: UserPreferences;
+  onInspectActivePage: () => Promise<PageInspectionResult | null>;
+  onCaptureActiveScreenshot: () => Promise<string | null>;
+  onStopTask: () => void;
+}
+
+export const ActivityPanel: React.FC<ActivityPanelProps> = ({
+  activity,
+  activeTab,
+  preferences,
+  onInspectActivePage,
+  onCaptureActiveScreenshot,
+  onStopTask,
+}) => {
+  const [inspecting, setInspecting] = useState(false);
+  const [inspectionMode, setInspectionMode] = useState<'summary' | 'contacts' | 'prices'>('summary');
+  const [pageData, setPageData] = useState<PageInspectionResult | null>(null);
+  const [inspectError, setInspectError] = useState<string | null>(null);
+  const [visionResult, setVisionResult] = useState<{
+    model: string;
+    content: string;
+    reasoning?: string | null;
+  } | null>(null);
+
+  const completedSteps = activity.steps.filter((s) => s.status === 'completed').length;
+  const pendingSteps = activity.steps.filter((s) => s.status !== 'completed').length;
+
+  const handleRunPageInspection = async (mode: 'summary' | 'contacts' | 'prices') => {
+    setInspectionMode(mode);
+    setInspecting(true);
+    setInspectError(null);
+    setVisionResult(null);
+    try {
+      const result = await onInspectActivePage();
+      if (!result) {
+        setInspectError('Open a webpage tab first to extract page content.');
+        setPageData(null);
+      } else {
+        setPageData(result);
+      }
+    } catch {
+      setInspectError('Unable to inspect the active page.');
+    } finally {
+      setInspecting(false);
+    }
+  };
+
+  const handleAnalyzeScreenshot = async () => {
+    setInspecting(true);
+    setInspectError(null);
+    setPageData(null);
+    setVisionResult(null);
+    try {
+      const dataUrl = await onCaptureActiveScreenshot();
+      if (!dataUrl) {
+        setInspectError('Open a live webpage tab in Electron to capture a screenshot.');
+        return;
+      }
+      const res = await backendClient.analyzeVision({
+        prompt:
+          'Analyze this webpage screenshot. Summarize the main visible sections, products, prices, or calls-to-action accurately without inventing unseen text.',
+        image_data_url: dataUrl,
+        provider_id: preferences.aiProvider,
+        model: preferences.visionModel,
+        base_url: preferences.aiBaseUrl,
+        enable_thinking: true,
+      });
+      setVisionResult({
+        model: res.model,
+        content: res.content,
+        reasoning: res.reasoning_content,
+      });
+    } catch (err) {
+      setInspectError(
+        err instanceof Error
+          ? err.message
+          : 'Screenshot analysis failed (ensure NVIDIA_API_KEY is set in backend/.env).'
+      );
+    } finally {
+      setInspecting(false);
+    }
+  };
+
+  return (
+    <aside className="activity-panel" aria-label="AI Assistant and Activity Panel">
+      <div className="activity-header">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <Activity size={14} strokeWidth={1.7} />
+          <span style={{ fontSize: 13, fontWeight: 500 }}>AI Assistant</span>
+        </div>
+        <span className={`status-badge ${activity.isRunning ? 'running' : ''}`}>
+          <span className={`status-dot ${activity.isRunning ? 'pulsing' : 'neutral'}`} />
+          {activity.isRunning ? 'Running' : 'Ready'}
+        </span>
+      </div>
+
+      <div className="activity-body">
+        {/* Live Page Assistant Controls (Phase 2 DOM Inspection) */}
+        {activeTab && !activeTab.isNewTab && (
+          <div className="activity-section">
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <span className="activity-section-label">Active Tab Copilot</span>
+              <Sparkles size={12} strokeWidth={1.7} style={{ color: 'var(--text-muted)' }} />
+            </div>
+            <div
+              style={{
+                fontSize: 11.5,
+                color: 'var(--text-secondary)',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+              title={activeTab.url}
+            >
+              {activeTab.title || activeTab.url}
+            </div>
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              <button
+                type="button"
+                className="pill-btn"
+                style={{ height: 27, fontSize: 11 }}
+                disabled={inspecting}
+                onClick={() => void handleRunPageInspection('summary')}
+              >
+                <FileSearch size={11} strokeWidth={1.7} />
+                <span>Inspect Page</span>
+              </button>
+              <button
+                type="button"
+                className="pill-btn"
+                style={{ height: 27, fontSize: 11 }}
+                disabled={inspecting}
+                onClick={() => void handleRunPageInspection('contacts')}
+              >
+                <span>Find Contacts</span>
+              </button>
+              <button
+                type="button"
+                className="pill-btn"
+                style={{ height: 27, fontSize: 11 }}
+                disabled={inspecting}
+                onClick={() => void handleRunPageInspection('prices')}
+              >
+                <span>Extract Prices</span>
+              </button>
+              <button
+                type="button"
+                className="pill-btn"
+                style={{ height: 27, fontSize: 11 }}
+                disabled={inspecting}
+                onClick={() => void handleAnalyzeScreenshot()}
+                title={`Analyze visual screenshot using ${preferences.visionModel}`}
+              >
+                <Camera size={11} strokeWidth={1.7} />
+                <span>Analyze Screenshot</span>
+              </button>
+            </div>
+
+            {visionResult && !inspecting && (
+              <div
+                style={{
+                  padding: '8px 10px',
+                  borderRadius: 8,
+                  background: 'var(--bg-input)',
+                  border: '1px solid var(--border-subtle)',
+                  fontSize: 11.5,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                }}
+              >
+                <div style={{ fontWeight: 500, color: 'var(--text-main)' }}>
+                  Visual Agent ({visionResult.model})
+                </div>
+                <div style={{ color: 'var(--text-secondary)', lineHeight: 1.45, whiteSpace: 'pre-wrap' }}>
+                  {visionResult.content}
+                </div>
+              </div>
+            )}
+
+            {inspecting && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5 }}>
+                <SpinnerSvg size={12} />
+                <span>Reading DOM content...</span>
+              </div>
+            )}
+
+            {inspectError && (
+              <div style={{ fontSize: 11.5, color: 'var(--color-warning)' }}>{inspectError}</div>
+            )}
+
+            {pageData && !inspecting && (
+              <div
+                style={{
+                  padding: '8px 10px',
+                  borderRadius: 8,
+                  background: 'var(--bg-input)',
+                  border: '1px solid var(--border-subtle)',
+                  fontSize: 11.5,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                }}
+              >
+                <div style={{ fontWeight: 500, color: 'var(--text-main)' }}>{pageData.title}</div>
+                <div style={{ color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', fontSize: 10.5 }}>
+                  {pageData.wordCount} words • {pageData.linksCount} links
+                </div>
+
+                {inspectionMode === 'summary' && (
+                  <>
+                    {pageData.headings.length > 0 && (
+                      <div style={{ color: 'var(--text-secondary)' }}>
+                        <strong>Headings:</strong> {pageData.headings.slice(0, 4).join(' • ')}
+                      </div>
+                    )}
+                    <div style={{ color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                      {pageData.snippet || 'No visible text extracted.'}
+                    </div>
+                  </>
+                )}
+
+                {inspectionMode === 'contacts' && (
+                  <div style={{ color: 'var(--text-secondary)' }}>
+                    <div>
+                      <strong>Emails:</strong>{' '}
+                      {pageData.emailsFound.length > 0
+                        ? pageData.emailsFound.join(', ')
+                        : 'Not available'}
+                    </div>
+                    <div style={{ marginTop: 4 }}>
+                      <strong>Phones:</strong>{' '}
+                      {pageData.phonesFound.length > 0
+                        ? pageData.phonesFound.join(', ')
+                        : 'Not available'}
+                    </div>
+                  </div>
+                )}
+
+                {inspectionMode === 'prices' && (
+                  <div style={{ color: 'var(--text-secondary)' }}>
+                    <strong>Detected Prices:</strong>{' '}
+                    {pageData.priceMentions.length > 0
+                      ? pageData.priceMentions.join(', ')
+                      : 'No currency prices detected on visible page'}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="activity-section">
+          <div className="activity-section-label">Current Task</div>
+          <div style={{ fontSize: 12.5, fontWeight: 500, lineHeight: 1.45 }}>
+            {activity.taskTitle}
+          </div>
+          <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+            {activity.statusLabel}
+          </div>
+
+          <div className="progress-track" aria-label="Task progress">
+            <div
+              className={`progress-fill ${activity.isRunning ? 'running' : ''}`}
+              style={{ width: `${activity.progressPercent}%` }}
+            />
+          </div>
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              fontSize: 11,
+              color: 'var(--text-muted)',
+              fontFamily: 'var(--font-mono)',
+            }}
+          >
+            <span>Progress</span>
+            <span>{activity.progressPercent}%</span>
+          </div>
+        </div>
+
+        <div className="activity-section">
+          <div className="activity-section-label">Browser Adapter</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+            <Compass size={14} strokeWidth={1.65} style={{ flexShrink: 0 }} />
+            <span>{activity.currentBrowser}</span>
+          </div>
+        </div>
+
+        <div className="activity-section">
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+            }}
+          >
+            <span className="activity-section-label">Execution Steps</span>
+            <span style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
+              {completedSteps}/{completedSteps + pendingSteps}
+            </span>
+          </div>
+
+          <div className="list-stack" style={{ gap: 8 }}>
+            {activity.steps.map((step) => (
+              <div key={step.id} className={`step-item ${step.status}`}>
+                {step.status === 'completed' ? (
+                  <CheckCircle2
+                    size={14}
+                    strokeWidth={1.7}
+                    style={{ color: 'var(--color-success)', marginTop: 2, flexShrink: 0 }}
+                  />
+                ) : step.status === 'in_progress' ? (
+                  <SpinnerSvg size={14} />
+                ) : (
+                  <Circle
+                    size={14}
+                    strokeWidth={1.65}
+                    style={{ color: 'var(--text-muted)', marginTop: 2, flexShrink: 0 }}
+                  />
+                )}
+                <div>
+                  <div>{step.label}</div>
+                  {step.detail && (
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{step.detail}</div>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="activity-section">
+          <div className="activity-section-label">
+            Websites Visited ({activity.websitesVisited.length})
+          </div>
+          {activity.websitesVisited.length === 0 ? (
+            <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>No websites visited yet.</div>
+          ) : (
+            <div className="list-stack" style={{ gap: 6 }}>
+              {activity.websitesVisited.map((site) => (
+                <div
+                  key={site}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    fontSize: 11.5,
+                    color: 'var(--text-secondary)',
+                    wordBreak: 'break-all',
+                  }}
+                >
+                  <ExternalLink size={11} strokeWidth={1.65} style={{ flexShrink: 0 }} />
+                  <span>{site}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="activity-section">
+          <div className="activity-section-label">
+            Extracted Output ({activity.extractedItems.length})
+          </div>
+          {activity.extractedItems.length === 0 ? (
+            <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+              Structured data will appear here.
+            </div>
+          ) : (
+            <div className="list-stack" style={{ gap: 6 }}>
+              {activity.extractedItems.map((item, idx) => (
+                <div
+                  key={`${item.label}-${idx}`}
+                  style={{
+                    padding: '8px 10px',
+                    borderRadius: 8,
+                    background: 'var(--bg-input)',
+                    border: '1px solid var(--border-subtle)',
+                    fontSize: 12,
+                  }}
+                >
+                  <div style={{ fontWeight: 500 }}>{item.label}</div>
+                  <div style={{ color: 'var(--text-secondary)', marginTop: 2 }}>{item.value}</div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div style={{ padding: 12, borderTop: '1px solid var(--border-subtle)' }}>
+        <button
+          type="button"
+          className="stop-task-btn"
+          onClick={onStopTask}
+          disabled={!activity.isRunning}
+        >
+          <Square size={12} strokeWidth={1.8} />
+          <span>Stop Task</span>
+        </button>
+      </div>
+    </aside>
+  );
+};
