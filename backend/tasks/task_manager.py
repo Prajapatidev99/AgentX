@@ -201,7 +201,13 @@ class TaskManager:
             candidate_urls: list[str] = list(plan.target_urls)
             for query in plan.search_queries[:2]:
                 await self._log(task_id, "search", f"Searching public web for: {query}")
-                results = await search_manager.search_web(query, max_results=4)
+                results = await search_manager.search_web(query, max_results=4, engine=engine)
+                candidate_urls.extend(r.url for r in results)
+
+            # Broaden fallback to raw user instruction via browser search if refined queries yielded empty
+            if not candidate_urls:
+                await self._log(task_id, "search", "Broadening search via Playwright browser...")
+                results = await search_manager.search_web(instruction[:120], max_results=4, engine=engine)
                 candidate_urls.extend(r.url for r in results)
 
             urls = search_manager.deduplicate_urls(candidate_urls)[:6]
@@ -233,14 +239,23 @@ class TaskManager:
                 await self._log(task_id, "analyze", "Synthesizing extracted data with AI provider...")
                 sources_payload = [
                     {
-                        "url": p.url,
+                        "url": p.url[:220],
                         "title": p.title,
-                        "headings": p.headings[:6],
-                        "prices": p.prices[:8],
-                        "emails": p.emails[:4],
-                        "phones": p.phones[:4],
+                        "headings": p.headings[:5],
+                        "products": [
+                            {
+                                "name": str(pr.get("name", ""))[:120],
+                                "price": pr.get("price"),
+                                "url": str(pr.get("url", ""))[:200],
+                                "details": str(pr.get("details", ""))[:140],
+                            }
+                            for pr in p.products[:5]
+                        ],
+                        "prices": p.prices[:6],
+                        "emails": p.emails[:3],
+                        "phones": p.phones[:3],
                         "tables": p.tables[:2],
-                        "excerpt": p.text_content[:1800],
+                        "excerpt": p.text_content[:1200],
                     }
                     for p in valid_pages
                 ]
@@ -261,14 +276,28 @@ class TaskManager:
                     )
 
             verified = verification_manager.verify(extracted_pages, ai_analysis)
+            direct_products = [
+                {**prod, "source": p.title[:45] or p.url}
+                for p in valid_pages
+                for prod in p.products[:5]
+            ]
+            direct_products.sort(
+                key=lambda item: item.get("price") in (None, "", "Not available")
+            )
+            direct_products = direct_products[:15]
             final_result = {
                 "objective": plan.objective,
                 "used_ai": bool(ai_analysis),
                 "summary": (
                     ai_analysis.get("summary")
                     if ai_analysis and ai_analysis.get("summary")
-                    else f"Extracted verified data from {len(valid_pages)} source(s). AI synthesis unavailable ({plan.planner_note})."
+                    else (
+                        f"Found {len(direct_products)} matching product(s) across {len(valid_pages)} website(s)."
+                        if direct_products
+                        else f"Collected information from {len(valid_pages)} website(s)."
+                    )
                 ),
+                "products": direct_products,
                 "comparison": verified["comparison"],
                 "key_findings": verified["verified_findings"],
                 "sources": verified["verified_sources"],
@@ -277,7 +306,7 @@ class TaskManager:
                 "conclusion": (
                     ai_analysis.get("conclusion")
                     if ai_analysis and ai_analysis.get("conclusion")
-                    else "Review extracted source tables and links above."
+                    else "Click any website card or link above to view full product details."
                 ),
             }
 

@@ -1,0 +1,434 @@
+import React from 'react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Download,
+  ExternalLink,
+  FileText,
+  Globe,
+  ListChecks,
+  ShoppingBag,
+  Sparkles,
+  Table2,
+} from 'lucide-react';
+import type { BackendTask } from '@/services/backendClient';
+
+interface FormattedResearchResultProps {
+  task: BackendTask;
+  onOpenUrlInBrowser: (url: string) => void;
+  onExportReport: (
+    task: BackendTask,
+    format: 'pdf' | 'xlsx' | 'csv' | 'json' | 'markdown'
+  ) => void;
+}
+
+function getHostname(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).hostname.replace(/^www\./i, '');
+  } catch {
+    return rawUrl.slice(0, 40);
+  }
+}
+
+function renderFormattedInline(text: string): React.ReactNode {
+  const parts = text.split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <strong key={idx} style={{ color: 'var(--text-main)', fontWeight: 600 }}>
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+}
+
+function cleanDisplaySummary(rawSummary: string, productsCount: number, sourcesCount: number): string[] {
+  if (!rawSummary || /AI synthesis unavailable/i.test(rawSummary) || /Fallback web extraction only/i.test(rawSummary)) {
+    if (productsCount > 0) {
+      return [
+        `Found ${productsCount} matching option${productsCount === 1 ? '' : 's'} across ${sourcesCount} website${sourcesCount === 1 ? '' : 's'}. Click any item card or website below to view it directly in your browser.`,
+      ];
+    }
+    return sourcesCount > 0
+      ? [`Collected live details from ${sourcesCount} website${sourcesCount === 1 ? '' : 's'}.`]
+      : [];
+  }
+  return rawSummary
+    .split(/\n+/)
+    .map((line) => line.replace(/^[-*•]\s+/, '').trim())
+    .filter(Boolean);
+}
+
+export const FormattedResearchResult: React.FC<FormattedResearchResultProps> = ({
+  task,
+  onOpenUrlInBrowser,
+  onExportReport,
+}) => {
+  const result = task.result;
+  const isInProgress =
+    task.status === 'Pending' || task.status === 'Planning' || task.status === 'Running';
+
+  if (!result) {
+    return (
+      <div
+        className="flex flex-col gap-3 rounded-xl p-4"
+        style={{
+          background: 'var(--bg-input)',
+          border: '1px solid var(--border-subtle)',
+        }}
+      >
+        <div className="flex items-center gap-2 text-xs font-medium" style={{ color: 'var(--text-main)' }}>
+          {task.error_message ? (
+            <AlertCircle size={15} style={{ color: 'var(--color-error)' }} />
+          ) : (
+            <Sparkles size={15} style={{ color: 'var(--text-secondary)' }} />
+          )}
+          <span>
+            {task.error_message
+              ? 'Unable to complete search'
+              : isInProgress
+                ? `Searching live websites (${task.status})...`
+                : `Status: ${task.status}`}
+          </span>
+        </div>
+        <p className="m-0 text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+          {task.error_message ||
+            'Gathering live website results and comparisons. Formatted answers and site links will appear automatically once ready.'}
+        </p>
+        {task.visited_urls.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 pt-1">
+            {task.visited_urls.slice(0, 6).map((url) => (
+              <button
+                key={url}
+                type="button"
+                className="pill-btn"
+                style={{ height: 24, fontSize: 11 }}
+                onClick={() => onOpenUrlInBrowser(url)}
+              >
+                <Globe size={11} />
+                <span>{getHostname(url)}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  const products = result.products ?? [];
+  const comparison = result.comparison;
+  const keyFindings = result.key_findings ?? [];
+  const sources = result.sources?.length ? result.sources : task.visited_urls;
+  const limitations = result.limitations ?? [];
+  const summaryParagraphs = cleanDisplaySummary(result.summary || '', products.length, sources.length);
+
+  return (
+    <div className="flex flex-col gap-4">
+      {/* 1. Direct Answer Overview */}
+      <div
+        className="flex flex-col gap-2.5 rounded-xl p-4"
+        style={{
+          background: 'var(--bg-input)',
+          border: '1px solid var(--border-subtle)',
+        }}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <FileText size={14} style={{ color: 'var(--text-main)' }} />
+            <span className="text-[13px] font-semibold tracking-tight" style={{ color: 'var(--text-main)' }}>
+              {result.objective || task.instruction}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            {result.used_ai && <span className="preview-tag">AI Answer</span>}
+            <span className="preview-tag">{sources.length} websites</span>
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-2 text-[13px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+          {summaryParagraphs.length > 0 ? (
+            summaryParagraphs.map((para, idx) => (
+              <p key={idx} className="m-0">
+                {renderFormattedInline(para)}
+              </p>
+            ))
+          ) : (
+            <p className="m-0">No summary available yet.</p>
+          )}
+        </div>
+      </div>
+
+      {/* 2. Top Matching Products & Websites */}
+      {products.length > 0 && (
+        <div className="flex flex-col gap-2.5">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-1.5 text-xs font-semibold" style={{ color: 'var(--text-main)' }}>
+              <ShoppingBag size={13} />
+              <span>Matching Results ({products.length})</span>
+            </div>
+            <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              Opens directly in Browser
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+            {products.slice(0, 8).map((prod, idx) => (
+              <div
+                key={`${prod.url}-${idx}`}
+                className="flex gap-3 rounded-xl p-3 transition-colors"
+                style={{
+                  background: 'var(--bg-input)',
+                  border: '1px solid var(--border-subtle)',
+                }}
+              >
+                {prod.image && (
+                  <img
+                    src={prod.image}
+                    alt={prod.name}
+                    className="h-16 w-16 shrink-0 rounded-lg bg-white object-contain p-1"
+                    style={{ border: '1px solid var(--border-subtle)' }}
+                  />
+                )}
+
+                <div className="flex min-w-0 flex-1 flex-col justify-between gap-2">
+                  <div className="flex flex-col gap-1">
+                    <div className="flex items-start justify-between gap-2">
+                      <span
+                        className="text-xs font-medium leading-snug line-clamp-2"
+                        style={{ color: 'var(--text-main)' }}
+                      >
+                        {idx + 1}. {prod.name}
+                      </span>
+                      <span className="status-badge completed shrink-0">
+                        {prod.price && prod.price !== 'Not available' ? prod.price : 'See site'}
+                      </span>
+                    </div>
+
+                    {prod.details && (
+                      <p
+                        className="m-0 text-[11px] leading-relaxed line-clamp-2"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        {prod.details}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <span
+                      className="truncate text-[11px]"
+                      style={{ color: 'var(--text-muted)' }}
+                      title={prod.url}
+                    >
+                      {getHostname(prod.url)}
+                    </span>
+                    <button
+                      type="button"
+                      className="pill-btn shrink-0"
+                      style={{ height: 24, fontSize: 11, padding: '0 8px' }}
+                      onClick={() => onOpenUrlInBrowser(prod.url)}
+                    >
+                      <ExternalLink size={10} />
+                      <span>Visit Website</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 3. Side-by-Side Comparison Table */}
+      {comparison && comparison.rows.length > 0 && (
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-1.5 text-xs font-semibold" style={{ color: 'var(--text-main)' }}>
+              <Table2 size={13} />
+              <span>Comparison Table ({comparison.rows.length})</span>
+            </div>
+            {comparison.missing_fields_count > 0 && (
+              <span className="preview-tag">
+                {comparison.missing_fields_count} missing fields noted
+              </span>
+            )}
+          </div>
+
+          <div
+            className="overflow-x-auto rounded-xl"
+            style={{
+              border: '1px solid var(--border-subtle)',
+              background: 'var(--bg-input)',
+            }}
+          >
+            <table className="w-full border-collapse text-left text-[12px]">
+              <thead>
+                <tr style={{ background: 'var(--bg-card)' }}>
+                  {comparison.columns.map((col) => (
+                    <th
+                      key={col}
+                      className="px-3 py-2 font-semibold capitalize whitespace-nowrap"
+                      style={{
+                        color: 'var(--text-main)',
+                        borderBottom: '1px solid var(--border-subtle)',
+                      }}
+                    >
+                      {col}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {comparison.rows.map((row, idx) => (
+                  <tr
+                    key={idx}
+                    style={{
+                      background: idx % 2 === 1 ? 'rgba(255,255,255,0.015)' : 'transparent',
+                    }}
+                  >
+                    {comparison.columns.map((col) => {
+                      const cellVal = String(row[col] ?? 'Not available');
+                      const isHttpLink = /^https?:\/\//i.test(cellVal);
+                      return (
+                        <td
+                          key={col}
+                          className="px-3 py-2 align-top"
+                          style={{
+                            borderBottom:
+                              idx === comparison.rows.length - 1
+                                ? 'none'
+                                : '1px solid var(--border-subtle)',
+                            color: 'var(--text-secondary)',
+                          }}
+                        >
+                          {isHttpLink ? (
+                            <button
+                              type="button"
+                              className="pill-btn"
+                              style={{ height: 22, fontSize: 10.5, padding: '0 7px' }}
+                              onClick={() => onOpenUrlInBrowser(cellVal)}
+                            >
+                              <ExternalLink size={10} />
+                              <span>{getHostname(cellVal)}</span>
+                            </button>
+                          ) : (
+                            cellVal
+                          )}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* 4. Key Takeaways */}
+      {keyFindings.length > 0 && (
+        <div
+          className="flex flex-col gap-2 rounded-xl p-3.5"
+          style={{
+            background: 'var(--bg-input)',
+            border: '1px solid var(--border-subtle)',
+          }}
+        >
+          <div className="flex items-center gap-1.5 text-xs font-semibold" style={{ color: 'var(--text-main)' }}>
+            <ListChecks size={13} />
+            <span>Key Takeaways</span>
+          </div>
+          <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+            {keyFindings.slice(0, 6).map((finding, i) => (
+              <li
+                key={i}
+                className="flex items-start gap-2 text-xs leading-relaxed"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                <CheckCircle2
+                  size={13}
+                  className="mt-0.5 shrink-0"
+                  style={{ color: 'var(--color-success)' }}
+                />
+                <span>{renderFormattedInline(finding)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {/* 5. Recommendation / Conclusion */}
+      {result.conclusion && (
+        <div
+          className="flex flex-col gap-1.5 rounded-xl p-3.5"
+          style={{
+            background: 'var(--bg-card-elevated)',
+            border: '1px solid var(--border-strong)',
+          }}
+        >
+          <span className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
+            Bottom Line
+          </span>
+          <p className="m-0 text-xs leading-relaxed" style={{ color: 'var(--text-main)' }}>
+            {renderFormattedInline(result.conclusion)}
+          </p>
+        </div>
+      )}
+
+      {/* 6. Verified Websites & Notes */}
+      {(sources.length > 0 || limitations.length > 0) && (
+        <div className="flex flex-col gap-2 pt-1">
+          {sources.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
+                Websites ({sources.length}):
+              </span>
+              {sources.map((src) => (
+                <button
+                  key={src}
+                  type="button"
+                  className="pill-btn"
+                  style={{ height: 24, fontSize: 11, padding: '0 8px' }}
+                  onClick={() => onOpenUrlInBrowser(src)}
+                  title={src}
+                >
+                  <Globe size={10} />
+                  <span>{getHostname(src)}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {limitations.length > 0 && (
+            <div className="text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+              <strong>Note:</strong> {limitations.join(' • ')}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 7. Export Formats */}
+      <div
+        className="flex flex-wrap items-center gap-1.5 pt-2"
+        style={{ borderTop: '1px solid var(--border-subtle)' }}
+      >
+        <span className="mr-1 text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
+          Export:
+        </span>
+        {(['pdf', 'xlsx', 'csv', 'markdown', 'json'] as const).map((fmt) => (
+          <button
+            key={fmt}
+            type="button"
+            className="pill-btn"
+            onClick={() => onExportReport(task, fmt)}
+          >
+            <Download size={11} />
+            <span>{fmt.toUpperCase()}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+};

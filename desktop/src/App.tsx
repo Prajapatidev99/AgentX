@@ -25,9 +25,9 @@ import {
   persistPreferences,
   pickTaskAttachments,
 } from '@/services/desktopBridge';
+import { backendClient, BackendOfflineError, type BackendTask } from '@/services/backendClient';
 import {
   INITIAL_ACTIVITY_STATE,
-  SAMPLE_RECENT_TASKS,
 } from '@/services/samplePreviewData';
 import { Sidebar } from '@/components/Sidebar/Sidebar';
 import { BrowserBar } from '@/components/Browser/BrowserBar';
@@ -45,7 +45,7 @@ export const App: React.FC = () => {
     electronVersion: 'Loading...',
     platform: 'windows',
     backendConnected: false,
-    backendPhaseNote: 'Phase 2 Browser Workspace (FastAPI backend connects in Phase 3)',
+    backendPhaseNote: 'Ready',
   });
 
   // Browser Workspace State
@@ -69,7 +69,8 @@ export const App: React.FC = () => {
   const [promptText, setPromptText] = useState('');
   const [selectedEngine, setSelectedEngine] = useState<BrowserEngine>('chromium');
   const [attachments, setAttachments] = useState<AttachmentItem[]>([]);
-  const [tasks, setTasks] = useState<PreviewTask[]>(SAMPLE_RECENT_TASKS);
+  const [tasks, setTasks] = useState<PreviewTask[]>([]);
+  const [backendTasks, setBackendTasks] = useState<BackendTask[]>([]);
   const [activity, setActivity] = useState<AgentActivityState>(INITIAL_ACTIVITY_STATE);
 
   const promptInputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -77,6 +78,8 @@ export const App: React.FC = () => {
   const simulationTimersRef = useRef<number[]>([]);
   const tabsRef = useRef<BrowserTabState[]>([]);
   const activeRunCancelledRef = useRef(false);
+  const activeBackendTaskIdRef = useRef<string | null>(null);
+  const [focusedBackendTaskId, setFocusedBackendTaskId] = useState<string | null>(null);
 
   useEffect(() => {
     tabsRef.current = tabs;
@@ -118,10 +121,25 @@ export const App: React.FC = () => {
       void refreshBrowserStores();
     });
 
-    // Re-check FastAPI sidecar readiness shortly after startup
+    // Load backend tasks & runtime status shortly after sidecar startup
+    const refreshBackendState = async () => {
+      try {
+        const [info, list] = await Promise.all([
+          fetchRuntimeInfo(),
+          backendClient.listTasks().catch(() => ({ items: [] as BackendTask[] })),
+        ]);
+        setRuntimeInfo(info);
+        if (list.items.length > 0) {
+          setBackendTasks(list.items);
+        }
+      } catch {
+        // ignore startup race
+      }
+    };
+
     const backendRefreshTimer = window.setTimeout(() => {
-      void fetchRuntimeInfo().then(setRuntimeInfo);
-    }, 2500);
+      void refreshBackendState();
+    }, 1800);
 
     return () => {
       unsubscribe();
@@ -274,6 +292,10 @@ export const App: React.FC = () => {
   const handleStopTask = () => {
     activeRunCancelledRef.current = true;
     clearSimulationTimers();
+    if (activeBackendTaskIdRef.current) {
+      void backendClient.cancelTask(activeBackendTaskIdRef.current);
+      activeBackendTaskIdRef.current = null;
+    }
     setActivity((prev) => ({
       ...prev,
       isRunning: false,
@@ -286,12 +308,13 @@ export const App: React.FC = () => {
     if (!trimmed) return;
 
     activeRunCancelledRef.current = false;
+    activeBackendTaskIdRef.current = null;
     clearSimulationTimers();
-    const taskId = `task-${Date.now()}`;
+    const localTaskId = `task-${Date.now()}`;
     const hasElectron = isElectronRuntime();
 
     const newTask: PreviewTask = {
-      id: taskId,
+      id: localTaskId,
       instruction: trimmed,
       status: 'Running',
       engine: selectedEngine,
@@ -299,8 +322,8 @@ export const App: React.FC = () => {
       durationLabel: 'Running',
       sitesVisited: 0,
       summary: hasElectron
-        ? 'Searching in Chromium and extracting visible page data...'
-        : 'Web preview only — launch Electron desktop for live Chromium extraction.',
+        ? 'Searching websites and gathering results...'
+        : 'Web preview only — launch Electron desktop for live browsing.',
       isSamplePreview: true,
     };
 
@@ -309,25 +332,25 @@ export const App: React.FC = () => {
 
     if (!hasElectron) {
       setActivity({
-        taskId,
+        taskId: localTaskId,
         taskTitle: trimmed,
-        statusLabel: 'Web Preview Mode — Electron Desktop required for live Chromium',
+        statusLabel: 'Desktop App required for live multi-site browsing',
         isRunning: false,
         isPreviewSimulation: true,
-        currentBrowser: 'External Web Browser (No WebContentsView)',
+        currentBrowser: 'External Web Browser',
         websitesVisited: [],
         steps: [
           { id: 'w1', label: 'Opened in external browser preview', status: 'completed' },
           {
             id: 'w2',
-            label: 'Run "npm run dev" in d:\\AgentX\\desktop to launch Electron Chromium',
+            label: 'Launch AgentX Desktop for integrated web browsing',
             status: 'pending',
           },
         ],
         extractedItems: [
           {
-            label: 'Action Required',
-            value: 'Stop vite-only server and start AgentX with "npm run dev" so Chromium tabs can load.',
+            label: 'Desktop Required',
+            value: 'Launch AgentX Desktop to run live multi-website searches.',
           },
         ],
         progressPercent: 100,
@@ -335,10 +358,203 @@ export const App: React.FC = () => {
       return;
     }
 
-    // Real Phase 2 live browser flow: open query/URL in Chromium tab and inspect loaded DOM
+    const startedAt = Date.now();
+    try {
+      setActivity({
+        taskId: localTaskId,
+        taskTitle: trimmed,
+        statusLabel: 'Searching websites...',
+        isRunning: true,
+        isPreviewSimulation: false,
+        currentBrowser: `${selectedEngine.toUpperCase()} • Live Browser`,
+        websitesVisited: [],
+        steps: [
+          { id: 'p1', label: 'Create structured task plan via AI Planner', status: 'in_progress' },
+          { id: 'p2', label: 'Search and visit multiple web sources', status: 'pending' },
+          { id: 'p3', label: 'Extract, compare, and verify findings', status: 'pending' },
+        ],
+        extractedItems: [],
+        progressPercent: 15,
+      });
+
+      const created = await backendClient.createTask({
+        instruction: trimmed,
+        engine: selectedEngine,
+        provider_id: preferences.aiProvider,
+        model: preferences.aiModel,
+        base_url: preferences.aiBaseUrl,
+        save_to_memory: preferences.enableMemory,
+      });
+
+      const backendTaskId = created.task.id;
+      activeBackendTaskIdRef.current = backendTaskId;
+      setFocusedBackendTaskId(backendTaskId);
+      setBackendTasks((prev) => [created.task, ...prev.filter((t) => t.id !== backendTaskId)]);
+
+      // Poll real backend task progress & logs until terminal state
+      while (!activeRunCancelledRef.current) {
+        await new Promise((r) => setTimeout(r, 1200));
+        if (activeRunCancelledRef.current) return;
+
+        const { task, logs } = await backendClient.getTask(backendTaskId);
+        setBackendTasks((prev) =>
+          prev.some((t) => t.id === task.id)
+            ? prev.map((t) => (t.id === task.id ? task : t))
+            : [task, ...prev]
+        );
+        const latestLog = logs.length > 0 ? logs[logs.length - 1].message : task.status;
+
+        const planSteps =
+          task.plan?.steps && task.plan.steps.length > 0
+            ? task.plan.steps.map((st, idx) => ({
+                id: `plan-${idx}`,
+                label: st.step,
+                status:
+                  task.status === 'Completed'
+                    ? ('completed' as const)
+                    : idx === 0 && task.status === 'Running'
+                      ? ('completed' as const)
+                      : task.status === 'Running'
+                        ? ('in_progress' as const)
+                        : ('pending' as const),
+                detail: st.detail,
+              }))
+            : [
+                {
+                  id: 'p1',
+                  label: 'Create structured task plan',
+                  status: task.status === 'Planning' ? ('in_progress' as const) : ('completed' as const),
+                },
+                {
+                  id: 'p2',
+                  label: 'Search and visit multiple web sources',
+                  status:
+                    task.status === 'Completed'
+                      ? ('completed' as const)
+                      : task.visited_urls.length > 0
+                        ? ('in_progress' as const)
+                        : ('pending' as const),
+                },
+                {
+                  id: 'p3',
+                  label: 'Extract, compare, and verify findings',
+                  status: task.status === 'Completed' ? ('completed' as const) : ('pending' as const),
+                },
+              ];
+
+        const progress =
+          task.status === 'Completed' || task.status === 'Failed' || task.status === 'Cancelled'
+            ? 100
+            : task.status === 'Planning'
+              ? 25
+              : task.visited_urls.length > 0
+                ? 75
+                : 50;
+
+        const isTerminal =
+          task.status === 'Completed' ||
+          task.status === 'Failed' ||
+          task.status === 'Cancelled' ||
+          task.status === 'Waiting for User';
+
+        const extractedPreview: Array<{ label: string; value: string }> = [];
+        if (task.result?.summary) {
+          extractedPreview.push({ label: 'Answer Summary', value: task.result.summary });
+        }
+        if (task.result?.products && task.result.products.length > 0) {
+          for (const prod of task.result.products.slice(0, 4)) {
+            extractedPreview.push({
+              label: prod.name,
+              value: `${prod.price || 'See page'} • ${prod.source || prod.url}`,
+            });
+          }
+        }
+        if (task.result?.comparison?.rows && task.result.comparison.rows.length > 0) {
+          extractedPreview.push({
+            label: 'Comparison Ready',
+            value: `${task.result.comparison.rows.length} item(s) compared across ${task.result.sources.length} verified source(s).`,
+          });
+        }
+        if (task.result?.key_findings && task.result.key_findings.length > 0) {
+          extractedPreview.push({
+            label: 'Key Takeaways',
+            value: task.result.key_findings
+              .slice(0, 3)
+              .map((f, i) => `${i + 1}. ${f}`)
+              .join('\n'),
+          });
+        }
+        if (task.result?.conclusion) {
+          extractedPreview.push({ label: 'Recommendation', value: task.result.conclusion });
+        }
+        if (task.error_message) {
+          extractedPreview.push({ label: 'Error', value: task.error_message });
+        }
+
+        setActivity({
+          taskId: backendTaskId,
+          taskTitle: task.instruction,
+          statusLabel: latestLog,
+          isRunning: !isTerminal,
+          isPreviewSimulation: false,
+          currentBrowser: `${task.engine.toUpperCase()} • Live Browser`,
+          websitesVisited: task.visited_urls,
+          steps: planSteps,
+          extractedItems: extractedPreview,
+          progressPercent: progress,
+        });
+
+        if (isTerminal) {
+          activeBackendTaskIdRef.current = null;
+          setTasks((prev) =>
+            prev.map((item) =>
+              item.id === localTaskId
+                ? {
+                    ...item,
+                    status: task.status as PreviewTask['status'],
+                    durationLabel: `${Math.max(1, Math.round((Date.now() - startedAt) / 1000))}s`,
+                    sitesVisited: task.visited_urls.length,
+                    summary:
+                      task.result?.summary ||
+                      task.error_message ||
+                      `Finished with status: ${task.status}`,
+                  }
+                : item
+            )
+          );
+          if (task.status === 'Completed' && activeSection === 'browser-workspace') {
+            setActiveSection('ai-research');
+          }
+          return;
+        }
+      }
+      return;
+    } catch (err) {
+      if (!(err instanceof BackendOfflineError)) {
+        const message = err instanceof Error ? err.message : 'Backend task request failed.';
+        setActivity((prev) => ({
+          ...prev,
+          isRunning: false,
+          statusLabel: `Error: ${message}`,
+          extractedItems: [{ label: 'Backend Error', value: message }],
+          progressPercent: 100,
+        }));
+        setTasks((prev) =>
+          prev.map((item) =>
+            item.id === localTaskId
+              ? { ...item, status: 'Failed', summary: message }
+              : item
+          )
+        );
+        return;
+      }
+      // Only fall back to Phase 2 single-tab Chromium search when FastAPI backend is offline
+    }
+
+    // Fallback: Phase 2 live browser tab flow when FastAPI backend is unavailable
     setActiveSection('browser-workspace');
     setActivity({
-      taskId,
+      taskId: localTaskId,
       taskTitle: trimmed,
       statusLabel: 'Opening search / URL in Chromium tab...',
       isRunning: true,
@@ -361,8 +577,8 @@ export const App: React.FC = () => {
     const watchTabId = targetTab?.id ?? activeTab?.id;
 
     // Poll local Electron tab state briefly until page stops loading (up to 10s)
-    const startedAt = Date.now();
-    while (Date.now() - startedAt < 10000) {
+    const fallbackStartedAt = Date.now();
+    while (Date.now() - fallbackStartedAt < 10000) {
       if (activeRunCancelledRef.current) return;
       await new Promise((r) => setTimeout(r, 350));
       const latest = tabsRef.current.find((t) => t.id === watchTabId);
@@ -437,7 +653,7 @@ export const App: React.FC = () => {
 
     setActivity((prev) => ({
       ...prev,
-      statusLabel: 'Loaded page and extracted visible data (LLM synthesis connects in Phase 4)',
+      statusLabel: 'Loaded webpage and extracted visible highlights',
       isRunning: false,
       websitesVisited: finalUrl ? [finalUrl] : prev.websitesVisited,
       steps: [
@@ -451,11 +667,11 @@ export const App: React.FC = () => {
 
     setTasks((prev) =>
       prev.map((item) =>
-        item.id === taskId
+        item.id === localTaskId
           ? {
               ...item,
               status: 'Completed',
-              durationLabel: `${Math.max(1, Math.round((Date.now() - startedAt) / 1000))}s`,
+              durationLabel: `${Math.max(1, Math.round((Date.now() - fallbackStartedAt) / 1000))}s`,
               sitesVisited: finalUrl ? 1 : 0,
               summary: inspected?.title
                 ? `Loaded "${inspected.title}" (${inspected.wordCount} words extracted).`
@@ -580,11 +796,12 @@ export const App: React.FC = () => {
                 onRemoveAttachment={handleRemoveAttachment}
                 onSubmitTask={handleRunPreviewTask}
                 isSimulating={activity.isRunning}
-                tasks={tasks}
-                onInspectTask={handleInspectTask}
-                onDeleteTask={handleDeleteTask}
+                activity={activity}
+                backendTasks={backendTasks}
+                focusedBackendTaskId={focusedBackendTaskId}
+                onSelectBackendTask={setFocusedBackendTaskId}
+                onOpenUrlInBrowser={handleOpenUrlInNewTab}
                 preferences={preferences}
-                runtimeInfo={runtimeInfo}
                 promptInputRef={promptInputRef}
               />
             )}
@@ -599,6 +816,8 @@ export const App: React.FC = () => {
                 preferences={preferences}
                 tasks={tasks}
                 bookmarks={bookmarks}
+                focusedTaskId={focusedBackendTaskId}
+                onFocusedTaskChange={setFocusedBackendTaskId}
                 onRefreshBrowserStores={refreshBrowserStores}
                 onInspectTask={handleInspectTask}
                 onDeleteTask={handleDeleteTask}
@@ -617,6 +836,8 @@ export const App: React.FC = () => {
           preferences={preferences}
           onInspectActivePage={browserBridge.inspectActivePage}
           onCaptureActiveScreenshot={browserBridge.captureActiveScreenshot}
+          onOpenUrlInBrowser={handleOpenUrlInNewTab}
+          onOpenFullReport={() => setActiveSection('ai-research')}
           onStopTask={handleStopTask}
         />
       )}

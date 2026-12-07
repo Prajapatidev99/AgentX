@@ -32,8 +32,18 @@ export async function getBackendConnection(forceRefresh = false): Promise<Backen
   };
 }
 
+export class BackendOfflineError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'BackendOfflineError';
+  }
+}
+
 async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   const conn = await getBackendConnection(true);
+  if (!conn.running && isElectronRuntime()) {
+    throw new BackendOfflineError(conn.error || 'FastAPI backend is still starting or offline.');
+  }
   const headers = new Headers(init.headers || {});
   if (!headers.has('Content-Type') && init.body) {
     headers.set('Content-Type', 'application/json');
@@ -42,10 +52,17 @@ async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers.set('Authorization', `Bearer ${conn.token}`);
   }
 
-  const response = await fetch(`${conn.baseUrl}${path}`, {
-    ...init,
-    headers,
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${conn.baseUrl}${path}`, {
+      ...init,
+      headers,
+    });
+  } catch (err) {
+    throw new BackendOfflineError(
+      err instanceof Error ? err.message : 'Unable to reach FastAPI backend.'
+    );
+  }
 
   if (!response.ok) {
     let detail = `HTTP ${response.status}`;
@@ -103,6 +120,14 @@ export interface BackendTask {
     objective: string;
     used_ai: boolean;
     summary: string;
+    products?: Array<{
+      name: string;
+      price: string;
+      url: string;
+      source?: string;
+      image?: string | null;
+      details?: string | null;
+    }>;
     comparison?: {
       columns: string[];
       rows: Array<Record<string, unknown>>;

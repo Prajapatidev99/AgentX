@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urljoin
 
 import httpx
 from bs4 import BeautifulSoup
@@ -16,6 +18,16 @@ from backend.security.sanitizer import (
 
 
 @dataclass
+class ExtractedProductItem:
+    name: str
+    price: str
+    url: str
+    source: str
+    image: str | None = None
+    details: str | None = None
+
+
+@dataclass
 class ExtractedPageData:
     url: str
     title: str
@@ -23,6 +35,7 @@ class ExtractedPageData:
     headings: list[str] = field(default_factory=list)
     links: list[dict[str, str]] = field(default_factory=list)
     tables: list[list[list[str]]] = field(default_factory=list)
+    products: list[dict[str, Any]] = field(default_factory=list)
     emails: list[str] = field(default_factory=list)
     phones: list[str] = field(default_factory=list)
     prices: list[str] = field(default_factory=list)
@@ -34,11 +47,11 @@ class ExtractedPageData:
 
 EMAIL_RE = re.compile(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}")
 PHONE_RE = re.compile(r"(?:\+\d{1,3}[\s.-]|\(\d{2,4}\)[\s.-]?)\d{3,5}[\s.-]?\d{3,5}")
-PRICE_RE = re.compile(r"(?:₹|\$|€|£|INR|USD)\s?[0-9][0-9,]*(?:\.\d{1,2})?")
+PRICE_RE = re.compile(r"(?:₹|\$|€|£|INR|USD|Rs\.?)\s?[0-9][0-9,]*(?:\.\d{1,2})?")
 
 
 class DataExtractor:
-    """Extracts structured data via lightweight HTTPX+BeautifulSoup or Playwright fallback."""
+    """Extracts structured items, product cards, tables, and contacts via HTTPX or Playwright."""
 
     async def extract_url(
         self, url: str, *, use_browser: bool = False, engine: str = "chromium"
@@ -46,20 +59,32 @@ class DataExtractor:
         if not is_safe_http_url(url):
             return ExtractedPageData(url=url, title="", method="rejected", error="Unsafe URL")
 
+        light: ExtractedPageData | None = None
         if not use_browser:
             light = await self._extract_http(url)
-            # Fall back to Playwright when HTTP fails or page appears JS-rendered with minimal text
-            if light.error is None and len(light.text_content) >= 180:
+            # Prefer Playwright if HTTP failed, had minimal text, or yielded no priced cards
+            has_priced = any(
+                p.get("price") not in (None, "", "Not available") for p in light.products
+            )
+            if light.error is None and len(light.text_content) >= 240 and (has_priced or light.tables):
                 return light
 
-        return await self._extract_playwright(url, engine=engine)
+        pw_res = await self._extract_playwright(url, engine=engine)
+        if pw_res.error is None:
+            return pw_res
+        if light is not None and light.error is None:
+            return light
+        return pw_res
 
     async def _extract_http(self, url: str) -> ExtractedPageData:
         try:
             async with httpx.AsyncClient(timeout=14.0, follow_redirects=True) as client:
                 resp = await client.get(
                     url,
-                    headers={"User-Agent": "AgentX-Extractor/0.1"},
+                    headers={
+                        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36",
+                        "Accept-Language": "en-IN,en;q=0.9",
+                    },
                 )
         except Exception as exc:
             return ExtractedPageData(url=url, title="", method="httpx", error=str(exc))
@@ -97,15 +122,40 @@ class DataExtractor:
                     error=nav.error or "Navigation failed.",
                 )
 
-            tables_res = await browser_manager.execute_action(
-                session.session_id, {"action": "extract_tables"}
-            )
+            managed = browser_manager._sessions.get(session.session_id)
+            page = managed.active_page if managed else None
+            if page is not None and not page.is_closed():
+                try:
+                    await page.mouse.wheel(0, 900)
+                    await page.wait_for_timeout(900)
+                except Exception:
+                    pass
+                html = await page.content()
+                parsed = self.parse_html(page.url or nav.url or url, html, method=f"playwright-{engine}")
+                # Supplement with DOM-rendered product cards if static HTML lacked cards or prices
+                missing_prices = sum(1 for p in parsed.products if p.get("price") in (None, "", "Not available"))
+                if len(parsed.products) < 3 or missing_prices >= len(parsed.products) // 2:
+                    dom_products = await self._extract_dom_products(page, page.url or url)
+                    if dom_products:
+                        by_url = {p.get("url"): p for p in parsed.products if p.get("url")}
+                        for dp in dom_products:
+                            existing = by_url.get(dp["url"])
+                            if existing:
+                                if existing.get("price") in (None, "", "Not available") and dp.get("price") not in (None, "", "Not available"):
+                                    existing["price"] = dp["price"]
+                                if not existing.get("image") and dp.get("image"):
+                                    existing["image"] = dp["image"]
+                            else:
+                                parsed.products.append(dp)
+                        # Prefer priced items first
+                        parsed.products.sort(key=lambda item: item.get("price") in (None, "", "Not available"))
+                return parsed
+
             text = nav.content_snippet
             return ExtractedPageData(
                 url=nav.url or url,
                 title=nav.title,
                 method=f"playwright-{engine}",
-                tables=tables_res.tables if tables_res.ok else [],
                 emails=sorted(set(EMAIL_RE.findall(text)))[:8],
                 phones=sorted(set(PHONE_RE.findall(text)))[:6],
                 prices=sorted(set(PRICE_RE.findall(text)))[:12],
@@ -120,21 +170,89 @@ class DataExtractor:
             if session is not None:
                 await browser_manager.close_session(session.session_id)
 
+    async def _extract_dom_products(self, page: Any, base_url: str) -> list[dict[str, Any]]:
+        try:
+            raw = await page.evaluate(
+                """() => {
+                    const priceRe = /(?:₹|\\$|€|£|INR|Rs\\.?)\\s?[0-9][0-9,]*(?:\\.\\d{1,2})?/;
+                    const selectors = [
+                        "[data-component-type='s-search-result']",
+                        "li.product-base",
+                        "[data-id]",
+                        "article",
+                        "[class*='product']",
+                        "[class*='card']"
+                    ];
+                    const seen = new Set();
+                    const out = [];
+                    for (const sel of selectors) {
+                        const nodes = document.querySelectorAll(sel);
+                        for (const node of nodes) {
+                            const text = (node.innerText || '').replace(/\\s+/g, ' ').trim();
+                            if (!text || text.length < 15 || text.length > 700) continue;
+                            const priceMatch = text.match(priceRe);
+                            if (!priceMatch) continue;
+                            const anchor = node.querySelector("a[href]");
+                            if (!anchor || !anchor.href) continue;
+                            if (seen.has(anchor.href)) continue;
+                            seen.add(anchor.href);
+                            const titleEl = node.querySelector("h2, h3, h4, [class*='title'], [class*='name'], [class*='brand']");
+                            const title = (titleEl ? titleEl.innerText : anchor.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 140);
+                            if (!title || title.length < 4 || title.toLowerCase().startsWith('sponsored') || anchor.href.includes('/sspa/click')) continue;
+                            const img = node.querySelector("img[src]");
+                            out.push({
+                                name: title,
+                                price: priceMatch[0],
+                                url: anchor.href,
+                                image: img ? img.src : null,
+                                details: text.slice(0, 180)
+                            });
+                            if (out.length >= 10) return out;
+                        }
+                    }
+                    return out;
+                }"""
+            )
+            results: list[dict[str, Any]] = []
+            for item in raw or []:
+                href = str(item.get("url") or "")
+                if not is_safe_http_url(href):
+                    href = base_url
+                results.append(
+                    {
+                        "name": sanitize_untrusted_text(str(item.get("name") or ""), 140),
+                        "price": sanitize_untrusted_text(str(item.get("price") or "Not available"), 40),
+                        "url": href,
+                        "image": item.get("image") if is_safe_http_url(str(item.get("image") or "")) else None,
+                        "details": sanitize_untrusted_text(str(item.get("details") or ""), 180),
+                    }
+                )
+            return results
+        except Exception:
+            return []
+
     def parse_html(self, url: str, html: str, method: str = "bs4") -> ExtractedPageData:
         soup = BeautifulSoup(html, "lxml")
+
+        # Extract JSON-LD products BEFORE removing script tags
+        products = self._extract_jsonld_products(soup, url)
+
         for tag in soup(["script", "style", "noscript", "svg"]):
             tag.decompose()
 
         title = sanitize_untrusted_text(soup.title.get_text(" ", strip=True), 220) if soup.title else ""
         headings = [
             sanitize_untrusted_text(h.get_text(" ", strip=True), 160)
-            for h in soup.select("h1, h2, h3")[:12]
+            for h in soup.select("h1, h2, h3")[:14]
         ]
         headings = [h for h in headings if h]
 
+        if len(products) < 4:
+            products.extend(self._extract_html_card_products(soup, url, existing=products))
+
         links: list[dict[str, str]] = []
         for a in soup.select("a[href]")[:25]:
-            href = str(a.get("href") or "").strip()
+            href = urljoin(url, str(a.get("href") or "").strip())
             if is_safe_http_url(href):
                 links.append(
                     {
@@ -157,9 +275,9 @@ class DataExtractor:
                 tables.append(parsed_rows)
 
         images = [
-            str(img.get("src"))
+            urljoin(url, str(img.get("src") or ""))
             for img in soup.select("img[src]")[:10]
-            if is_safe_http_url(str(img.get("src") or ""))
+            if is_safe_http_url(urljoin(url, str(img.get("src") or "")))
         ]
 
         raw_text = soup.get_text(" ", strip=True)
@@ -172,13 +290,121 @@ class DataExtractor:
             headings=headings,
             links=links,
             tables=tables,
+            products=products[:12],
             emails=sorted(set(EMAIL_RE.findall(cleaned_text)))[:8],
             phones=sorted(set(PHONE_RE.findall(cleaned_text)))[:6],
-            prices=sorted(set(PRICE_RE.findall(cleaned_text)))[:12],
+            prices=sorted(set(PRICE_RE.findall(cleaned_text)))[:14],
             images=images,
             text_content=cleaned_text,
             injection_warnings=detect_prompt_injection_signals(cleaned_text),
         )
+
+    def _extract_jsonld_products(self, soup: BeautifulSoup, base_url: str) -> list[dict[str, Any]]:
+        found: list[dict[str, Any]] = []
+        for script in soup.select("script[type='application/ld+json']"):
+            raw = script.string or script.get_text() or ""
+            if not raw.strip():
+                continue
+            try:
+                data = json.loads(raw)
+            except Exception:
+                continue
+
+            nodes = data if isinstance(data, list) else [data]
+            for node in nodes:
+                if not isinstance(node, dict):
+                    continue
+                if node.get("@type") == "ItemList" and isinstance(node.get("itemListElement"), list):
+                    for el in node["itemListElement"][:12]:
+                        item = el.get("item") if isinstance(el, dict) and isinstance(el.get("item"), dict) else el
+                        if isinstance(item, dict) and item.get("name"):
+                            prod = self._normalize_jsonld_item(item, base_url)
+                            if prod:
+                                found.append(prod)
+                elif node.get("@type") == "Product" and node.get("name"):
+                    prod = self._normalize_jsonld_item(node, base_url)
+                    if prod:
+                        found.append(prod)
+        return found
+
+    def _normalize_jsonld_item(self, item: dict[str, Any], base_url: str) -> dict[str, Any] | None:
+        name = sanitize_untrusted_text(str(item.get("name") or ""), 140)
+        if not name:
+            return None
+        href = urljoin(base_url, str(item.get("url") or base_url))
+        if not is_safe_http_url(href):
+            href = base_url
+        offers = item.get("offers")
+        if isinstance(offers, list):
+            offers = offers[0] if offers else {}
+        price = "Not available"
+        if isinstance(offers, dict) and offers.get("price") is not None:
+            curr = str(offers.get("priceCurrency") or "")
+            price = f"{curr} {offers.get('price')}".strip()
+        img = item.get("image")
+        if isinstance(img, list):
+            img = img[0] if img else None
+        img_url = urljoin(base_url, str(img)) if isinstance(img, str) else None
+        if img_url and not is_safe_http_url(img_url):
+            img_url = None
+        return {
+            "name": name,
+            "price": price,
+            "url": href,
+            "image": img_url,
+            "details": sanitize_untrusted_text(str(item.get("description") or ""), 160) or None,
+        }
+
+    def _extract_html_card_products(
+        self, soup: BeautifulSoup, base_url: str, existing: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        seen_urls = {p.get("url") for p in existing}
+        found: list[dict[str, Any]] = []
+        selectors = [
+            "[data-component-type='s-search-result']",
+            "li.product-base",
+            "[data-id]",
+            "article",
+            "[class*='product']",
+        ]
+        for sel in selectors:
+            for node in soup.select(sel)[:35]:
+                text = sanitize_untrusted_text(node.get_text(" ", strip=True), 500)
+                if len(text) < 15:
+                    continue
+                pm = PRICE_RE.search(text)
+                if not pm:
+                    continue
+                anchor = node.select_one("a[href]")
+                if not anchor:
+                    continue
+                href = urljoin(base_url, str(anchor.get("href") or "").strip())
+                if not is_safe_http_url(href) or href in seen_urls:
+                    continue
+                title_el = node.select_one("h2, h3, h4, [class*='title'], [class*='name']")
+                name = sanitize_untrusted_text(
+                    title_el.get_text(" ", strip=True) if title_el else anchor.get_text(" ", strip=True),
+                    140,
+                )
+                if len(name) < 4 or name.lower().startswith("sponsored") or "/sspa/click" in href:
+                    continue
+                img = node.select_one("img[src]")
+                img_url = urljoin(base_url, str(img.get("src") or "")) if img else None
+                if img_url and not is_safe_http_url(img_url):
+                    img_url = None
+                seen_urls.add(href)
+                found.append(
+                    {
+                        "name": name,
+                        "price": pm.group(0),
+                        "url": href,
+                        "image": img_url,
+                        "details": text[:160],
+                    }
+                )
+                if len(found) >= 10:
+                    return found
+        return found
 
 
 def build_comparison_matrix(records: list[dict[str, Any]]) -> dict[str, Any]:
@@ -205,7 +431,6 @@ def build_comparison_matrix(records: list[dict[str, Any]]) -> dict[str, Any]:
                 row[key] = val
         normalized_rows.append(row)
 
-    # Flag conflicting prices or values when same item name appears across sources
     by_name: dict[str, list[dict[str, Any]]] = {}
     for row in normalized_rows:
         name = str(row.get("name") or row.get("product") or row.get("title") or "").strip().lower()

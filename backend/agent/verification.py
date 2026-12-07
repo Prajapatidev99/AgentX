@@ -27,13 +27,36 @@ class VerificationManager:
         records = []
         if ai_analysis and isinstance(ai_analysis.get("comparison_records"), list):
             records = [r for r in ai_analysis["comparison_records"] if isinstance(r, dict)]
-        elif valid_sources:
+
+        # Supplement or replace vague records with directly extracted DOM product cards when available
+        direct_products: list[dict[str, Any]] = []
+        for p in valid_sources:
+            for prod in p.products[:6]:
+                direct_products.append(
+                    {
+                        "name": prod.get("name", "Not available"),
+                        "price": prod.get("price", "Not available"),
+                        "source": p.title[:40] or p.url,
+                        "url": prod.get("url", p.url),
+                    }
+                )
+
+        if not records and direct_products:
+            records = direct_products[:10]
+        elif direct_products and len(records) < 3:
+            existing_names = {str(r.get("name", "")).lower() for r in records}
+            for dp in direct_products:
+                if str(dp["name"]).lower() not in existing_names:
+                    records.append(dp)
+                if len(records) >= 10:
+                    break
+        elif not records and valid_sources:
             records = [
                 {
                     "name": p.title or p.url,
                     "price": ", ".join(p.prices[:3]) if p.prices else "Not available",
                     "contacts": ", ".join(p.emails[:2] + p.phones[:2]) or "Not available",
-                    "source": p.url,
+                    "url": p.url,
                 }
                 for p in valid_sources
             ]

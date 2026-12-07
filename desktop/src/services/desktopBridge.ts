@@ -28,7 +28,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   maxConcurrentBrowsers: 2,
   enableMemory: true,
   requireConfirmationForSensitiveActions: true,
-  profileName: 'Local Researcher',
+  profileName: 'Dev',
 };
 
 const LOCAL_PREFS_KEY = 'agentx.ui.preferences.v1';
@@ -108,7 +108,14 @@ export async function loadPreferences(): Promise<UserPreferences> {
   try {
     const raw = localStorage.getItem(LOCAL_PREFS_KEY);
     if (!raw) return { ...DEFAULT_PREFERENCES };
-    return { ...DEFAULT_PREFERENCES, ...JSON.parse(raw) };
+    const merged = { ...DEFAULT_PREFERENCES, ...JSON.parse(raw) };
+    if (merged.profileName === 'Local Researcher') {
+      merged.profileName = DEFAULT_PREFERENCES.profileName;
+    }
+    if (merged.aiModel === 'qwen/qwen2.5-72b-instruct') {
+      merged.aiModel = DEFAULT_PREFERENCES.aiModel;
+    }
+    return merged;
   } catch {
     return { ...DEFAULT_PREFERENCES };
   }

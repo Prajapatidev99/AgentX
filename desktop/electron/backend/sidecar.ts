@@ -1,6 +1,7 @@
-import { ChildProcess, spawn } from 'node:child_process';
+import { ChildProcess, execFile, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 
 export interface BackendConnectionInfo {
@@ -11,9 +12,22 @@ export interface BackendConnectionInfo {
   error: string | null;
 }
 
+function findFreePort(host: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on('error', reject);
+    srv.listen(0, host, () => {
+      const addr = srv.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 8000;
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
 export class BackendSidecarManager {
   private process: ChildProcess | null = null;
-  private readonly port = 8000;
+  private port = 8000;
   private readonly host = '127.0.0.1';
   private readonly token: string;
   private running = false;
@@ -34,7 +48,6 @@ export class BackendSidecarManager {
   }
 
   private resolveRepoRoot(): string {
-    // Handles both desktop/dist-electron/desktop/electron/backend and desktop/electron/backend
     let current = __dirname;
     for (let i = 0; i < 6; i += 1) {
       if (fs.existsSync(path.join(current, 'backend', 'api', 'main.py'))) {
@@ -46,6 +59,10 @@ export class BackendSidecarManager {
   }
 
   public async start(): Promise<void> {
+    if (this.process && (await this.checkHealth(800))) {
+      return;
+    }
+
     const repoRoot = this.resolveRepoRoot();
     const venvPython =
       process.platform === 'win32'
@@ -58,12 +75,8 @@ export class BackendSidecarManager {
       return;
     }
 
-    // If backend is already listening externally, mark reachable without spawning duplicate
-    if (await this.checkHealth(1200)) {
-      this.running = true;
-      this.lastError = null;
-      return;
-    }
+    // Always allocate a fresh free port so we never collide with a stale uvicorn holding an old token
+    this.port = await findFreePort(this.host);
 
     const env = {
       ...process.env,
@@ -93,8 +106,7 @@ export class BackendSidecarManager {
       this.process = null;
     });
 
-    // Wait up to 8s for FastAPI health endpoint
-    for (let i = 0; i < 16; i += 1) {
+    for (let i = 0; i < 20; i += 1) {
       if (await this.checkHealth(600)) {
         this.running = true;
         this.lastError = null;
@@ -120,10 +132,22 @@ export class BackendSidecarManager {
   }
 
   public stop(): void {
+    const pid = this.process?.pid;
     if (this.process && !this.process.killed) {
-      this.process.kill();
-      this.process = null;
+      try {
+        this.process.kill();
+      } catch {
+        // ignore
+      }
     }
+    if (process.platform === 'win32' && pid) {
+      try {
+        execFile('taskkill', ['/PID', String(pid), '/T', '/F'], () => {});
+      } catch {
+        // ignore
+      }
+    }
+    this.process = null;
     this.running = false;
   }
 }

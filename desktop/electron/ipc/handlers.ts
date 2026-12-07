@@ -34,7 +34,7 @@ const DEFAULT_PREFERENCES: UserPreferences = {
   maxConcurrentBrowsers: 2,
   enableMemory: true,
   requireConfirmationForSensitiveActions: true,
-  profileName: 'Local Researcher',
+  profileName: 'Dev',
 };
 
 const VALID_THEMES: ReadonlySet<ThemeMode> = new Set(['dark', 'light']);
@@ -82,10 +82,12 @@ function sanitizePreferences(raw: unknown): UserPreferences {
     ? Math.min(8, Math.max(1, Math.round(concurrencyRaw)))
     : DEFAULT_PREFERENCES.maxConcurrentBrowsers;
 
-  const aiModel =
+  const LEGACY_MODELS = new Set(['qwen/qwen2.5-72b-instruct']);
+  const rawAiModel =
     typeof input.aiModel === 'string' && input.aiModel.trim().length > 0
       ? input.aiModel.trim().slice(0, 120)
       : DEFAULT_PREFERENCES.aiModel;
+  const aiModel = LEGACY_MODELS.has(rawAiModel) ? DEFAULT_PREFERENCES.aiModel : rawAiModel;
 
   const visionModel =
     typeof input.visionModel === 'string' && input.visionModel.trim().length > 0
@@ -97,10 +99,12 @@ function sanitizePreferences(raw: unknown): UserPreferences {
       ? input.aiBaseUrl.trim().slice(0, 240)
       : DEFAULT_PREFERENCES.aiBaseUrl;
 
-  const profileName =
+  const rawProfileName =
     typeof input.profileName === 'string' && input.profileName.trim().length > 0
       ? input.profileName.trim().slice(0, 60)
       : DEFAULT_PREFERENCES.profileName;
+  const profileName =
+    rawProfileName === 'Local Researcher' ? DEFAULT_PREFERENCES.profileName : rawProfileName;
 
   return {
     theme,
@@ -148,14 +152,15 @@ export function registerIpcHandlers(
 ): void {
   ipcMain.handle('agentx:get-runtime-info', async (): Promise<AppRuntimeInfo> => {
     const connected = await backendSidecar.checkHealth(800);
+    const info = backendSidecar.getConnectionInfo();
     return {
       appVersion: app.getVersion(),
       electronVersion: process.versions.electron,
       platform: process.platform,
       backendConnected: connected,
       backendPhaseNote: connected
-        ? 'FastAPI Backend Connected (127.0.0.1:8000)'
-        : backendSidecar.getConnectionInfo().error || 'Starting FastAPI Backend...',
+        ? `Connected (${info.baseUrl})`
+        : info.error || 'Starting AgentX service...',
     };
   });
 

@@ -1,34 +1,23 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import {
-  Activity,
   ArrowUpRight,
   Clock,
-  Cpu,
-  FileText,
-  Globe,
   Paperclip,
   Send,
-  ShieldCheck,
-  Terminal,
-  Trash2,
+  Sparkles,
   X,
 } from 'lucide-react';
 import type {
-  AppRuntimeInfo,
+  AgentActivityState,
   AttachmentItem,
   BrowserEngine,
-  PreviewBrowserSession,
-  PreviewReport,
-  PreviewTask,
-  TaskStatus,
   UserPreferences,
 } from '@shared/types/agentx';
-import {
-  SAMPLE_BROWSER_SESSIONS,
-  SAMPLE_RECENT_REPORTS,
-  SUGGESTED_TASKS,
-} from '@/services/samplePreviewData';
-import { BrowserEngineSvg, SpinnerSvg } from '@/components/Common/Icons';
+import { backendClient, type BackendTask } from '@/services/backendClient';
+import { SUGGESTED_TASKS } from '@/services/samplePreviewData';
+import { SpinnerSvg } from '@/components/Common/Icons';
+import { FormattedResearchResult } from '@/components/Common/FormattedResearchResult';
+import { AvatarStack, TEAM } from '@/components/ui/xevrion-avatar-stack';
 
 interface DashboardViewProps {
   promptText: string;
@@ -41,28 +30,13 @@ interface DashboardViewProps {
   onRemoveAttachment: (id: string) => void;
   onSubmitTask: () => void;
   isSimulating: boolean;
-  tasks: PreviewTask[];
-  onInspectTask: (task: PreviewTask) => void;
-  onDeleteTask: (taskId: string) => void;
+  activity: AgentActivityState;
+  backendTasks: BackendTask[];
+  focusedBackendTaskId: string | null;
+  onSelectBackendTask: (taskId: string) => void;
+  onOpenUrlInBrowser: (url: string) => void;
   preferences: UserPreferences;
-  runtimeInfo: AppRuntimeInfo;
   promptInputRef: React.RefObject<HTMLTextAreaElement | null>;
-}
-
-function getStatusBadgeClass(status: TaskStatus): string {
-  switch (status) {
-    case 'Completed':
-      return 'completed';
-    case 'Running':
-    case 'Planning':
-      return 'running';
-    case 'Waiting for User':
-    case 'Pending':
-      return 'waiting';
-    case 'Failed':
-    case 'Cancelled':
-      return 'failed';
-  }
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -76,14 +50,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onRemoveAttachment,
   onSubmitTask,
   isSimulating,
-  tasks,
-  onInspectTask,
-  onDeleteTask,
-  preferences,
-  runtimeInfo,
+  activity,
+  backendTasks,
+  focusedBackendTaskId,
+  onSelectBackendTask,
+  onOpenUrlInBrowser,
   promptInputRef,
 }) => {
   const fileFallbackRef = useRef<HTMLInputElement | null>(null);
+  const [exportMessage, setExportMessage] = useState<string | null>(null);
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
@@ -102,46 +77,67 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     }
   };
 
-  const browserSessions: PreviewBrowserSession[] = SAMPLE_BROWSER_SESSIONS.map((session) =>
-    session.engine === selectedEngine
-      ? {
-          ...session,
-          status: isSimulating ? 'active' : 'standby',
-          activeTabs: isSimulating ? 2 : 0,
-          currentUrl: isSimulating
-            ? 'Preview simulation active (no live browser launched)'
-            : session.currentUrl,
-        }
-      : session
-  );
+  const activeTask =
+    backendTasks.find((t) => t.id === focusedBackendTaskId) ?? backendTasks[0] ?? null;
 
-  const recentReports: PreviewReport[] = SAMPLE_RECENT_REPORTS;
+  const handleExportTask = async (
+    task: BackendTask,
+    format: 'pdf' | 'xlsx' | 'csv' | 'json' | 'markdown'
+  ) => {
+    try {
+      const res = await backendClient.exportReport({
+        task_id: task.id,
+        title: task.result?.objective || task.instruction.slice(0, 80),
+        objective: task.instruction,
+        summary: task.result?.summary || 'Web search results',
+        records: task.result?.comparison?.rows || [],
+        findings: task.result?.key_findings || [],
+        sources: task.result?.sources || task.visited_urls,
+        limitations: task.result?.limitations || [],
+        conclusion: task.result?.conclusion || 'Complete',
+        format,
+      });
+      setExportMessage(`Saved ${format.toUpperCase()} report to: ${res.report.file_path}`);
+    } catch (err) {
+      setExportMessage(err instanceof Error ? err.message : 'Unable to export report.');
+    }
+  };
 
   return (
     <div className="workspace-container">
-      {/* Hero */}
+      {/* Clean Hero Header */}
       <section className="hero-header view-animate">
-        <div className="hero-eyebrow">
-          <Terminal size={12} strokeWidth={1.7} />
-          <span>AGENTX WORKSPACE</span>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex flex-col gap-1.5">
+            <div className="hero-eyebrow">
+              <Sparkles size={12} strokeWidth={1.7} />
+              <span>AGENTX WEB WORKSPACE</span>
+            </div>
+            <h1 className="hero-title">Search, compare, and browse websites.</h1>
+            <p className="hero-subtitle">
+              Ask for products, prices, or answers across live websites and view clean, ready-to-use
+              results right here.
+            </p>
+          </div>
+          <div className="flex flex-col items-end gap-1.5">
+            <AvatarStack people={TEAM} max={5} size={36} label="Workspace members" />
+            <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              Workspace Team
+            </span>
+          </div>
         </div>
-        <h1 className="hero-title">Your browser. Your AI. Your productivity.</h1>
-        <p className="hero-subtitle">
-          Explain a research or browser automation objective in plain language. AgentX plans
-          structured steps, isolates browser contexts, verifies sources, and exports reports.
-        </p>
       </section>
 
-      {/* Command Composer */}
-      <section className="prompt-card stagger-1" aria-label="New AI Task">
+      {/* Search / Task Composer */}
+      <section className="prompt-card stagger-1" aria-label="Search or Ask AgentX">
         <textarea
           ref={promptInputRef}
           className="prompt-textarea"
           value={promptText}
           onChange={(e) => onPromptChange(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="Tell AgentX what you want to research or automate..."
-          aria-label="Task instruction"
+          placeholder="Search products, prices, websites, or ask a question..."
+          aria-label="Search instruction"
         />
 
         {attachments.length > 0 && (
@@ -195,15 +191,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               value={selectedEngine}
               onChange={(e) => onSelectEngine(e.target.value as BrowserEngine)}
               aria-label="Select browser engine"
-              title="Target Playwright browser engine"
+              title="Browser engine"
             >
               <option value="chromium">Chromium (Primary)</option>
-              <option value="firefox">Firefox (Modular)</option>
-              <option value="webkit">WebKit (Modular)</option>
+              <option value="firefox">Firefox</option>
+              <option value="webkit">WebKit</option>
             </select>
 
             <span style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
-              Ctrl+Enter
+              Ctrl+Enter to search
             </span>
           </div>
 
@@ -214,13 +210,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             disabled={!promptText.trim() || isSimulating}
           >
             {isSimulating ? <SpinnerSvg size={13} /> : <Send size={13} strokeWidth={1.8} />}
-            <span>{isSimulating ? 'Running Preview' : 'Run Preview'}</span>
+            <span>{isSimulating ? 'Searching...' : 'Search Web'}</span>
           </button>
         </div>
       </section>
 
-      {/* Suggested Examples */}
-      <section className="stagger-2" aria-label="Suggested Task Examples">
+      {/* Quick Examples */}
+      <section className="stagger-2" aria-label="Suggested Searches">
         <div className="suggestions-grid">
           {SUGGESTED_TASKS.map((example) => (
             <button
@@ -239,179 +235,94 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </section>
 
-      {/* Minimal Metrics */}
-      <section className="stats-grid stagger-2" aria-label="Workspace Overview">
-        <div className="stat-card">
-          <div className="stat-header">
-            <span>AI Provider</span>
-            <Cpu size={14} strokeWidth={1.65} />
+      {exportMessage && <div className="alert-banner">{exportMessage}</div>}
+
+      {/* Full-Display Search Output */}
+      <section className="panel-card stagger-2" aria-label="Full Search Output">
+        <div className="panel-header">
+          <div className="panel-title-wrap">
+            <Sparkles size={15} strokeWidth={1.65} />
+            <h2 className="panel-title">
+              {activeTask ? activeTask.instruction : 'Search Results'}
+            </h2>
           </div>
-          <div className="stat-value" style={{ fontSize: 15.5 }}>
-            {preferences.aiProvider === 'nvidia-nim' ? 'NVIDIA NIM' : preferences.aiProvider}
-          </div>
-          <div className="stat-foot" title={preferences.aiModel}>
-            {preferences.aiModel}
-          </div>
+          {isSimulating ? (
+            <span className="status-badge running">Searching {activity.progressPercent}%</span>
+          ) : activeTask ? (
+            <span className="status-badge completed">{activeTask.status}</span>
+          ) : null}
         </div>
 
-        <div className="stat-card">
-          <div className="stat-header">
-            <span>Concurrency</span>
-            <Globe size={14} strokeWidth={1.65} />
+        {isSimulating && (!activeTask || !activeTask.result) ? (
+          <div className="flex flex-col gap-3 rounded-xl p-4" style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)' }}>
+            <div className="flex items-center justify-between text-xs" style={{ color: 'var(--text-main)' }}>
+              <span className="font-medium">{activity.statusLabel}</span>
+              <span className="font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                {activity.progressPercent}%
+              </span>
+            </div>
+            <div className="progress-track">
+              <div
+                className="progress-fill running"
+                style={{ width: `${activity.progressPercent}%` }}
+              />
+            </div>
           </div>
-          <div className="stat-value">{preferences.maxConcurrentBrowsers} sessions</div>
-          <div className="stat-foot" style={{ textTransform: 'capitalize' }}>
-            Default: {preferences.defaultBrowserEngine}
+        ) : activeTask ? (
+          <FormattedResearchResult
+            task={activeTask}
+            onOpenUrlInBrowser={onOpenUrlInBrowser}
+            onExportReport={(task, fmt) => void handleExportTask(task, fmt)}
+          />
+        ) : (
+          <div className="alert-banner">
+            Enter a query above or click any suggestion to see full formatted websites, prices, and
+            comparisons here.
           </div>
-        </div>
-
-        <div className="stat-card">
-          <div className="stat-header">
-            <span>Preview Tasks</span>
-            <Activity size={14} strokeWidth={1.65} />
-          </div>
-          <div className="stat-value">{tasks.length}</div>
-          <div className="stat-foot">Sample &amp; local runs</div>
-        </div>
-
-        <div className="stat-card">
-          <div className="stat-header">
-            <span>Isolation</span>
-            <ShieldCheck size={14} strokeWidth={1.65} />
-          </div>
-          <div className="stat-value" style={{ fontSize: 15.5 }}>
-            {runtimeInfo.backendConnected ? 'Connected' : 'Sandboxed UI'}
-          </div>
-          <div className="stat-foot">Electron {runtimeInfo.electronVersion}</div>
-        </div>
+        )}
       </section>
 
-      {/* Recent Tasks + Browser Adapters & Reports */}
-      <section className="two-col-grid stagger-3">
-        <div className="panel-card">
+      {/* Recent Real Searches */}
+      {backendTasks.length > 0 && (
+        <section className="panel-card stagger-3" aria-label="Recent Searches">
           <div className="panel-header">
             <div className="panel-title-wrap">
               <Clock size={15} strokeWidth={1.65} />
-              <h2 className="panel-title">Recent Tasks</h2>
+              <h2 className="panel-title">Recent Searches ({backendTasks.length})</h2>
             </div>
-            <span className="preview-tag">preview</span>
           </div>
 
-          <div className="list-stack">
-            {tasks.length === 0 ? (
-              <div className="alert-banner">
-                No tasks yet. Pick a suggested prompt or enter your own instruction above.
-              </div>
-            ) : (
-              tasks.map((task) => (
-                <div key={task.id} className="task-row">
+          <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+            {backendTasks.slice(0, 8).map((task) => {
+              const isSelected = activeTask?.id === task.id;
+              return (
+                <button
+                  key={task.id}
+                  type="button"
+                  onClick={() => onSelectBackendTask(task.id)}
+                  className="task-row text-left transition-colors"
+                  style={{
+                    borderColor: isSelected ? 'var(--border-strong)' : undefined,
+                    background: isSelected ? 'var(--bg-card-elevated)' : undefined,
+                  }}
+                >
                   <div className="task-row-top">
                     <span className="task-instruction">{task.instruction}</span>
-                    <span className={`status-badge ${getStatusBadgeClass(task.status)}`}>
-                      {task.status}
-                    </span>
+                    <span className="status-badge">{task.status}</span>
                   </div>
                   <div className="task-meta">
-                    <span>{task.createdAt}</span>
-                    <span style={{ textTransform: 'capitalize' }}>{task.engine}</span>
-                    <span>{task.sitesVisited} sites</span>
-                    <span>{task.durationLabel}</span>
-                    <div style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
-                      <button
-                        type="button"
-                        className="pill-btn"
-                        style={{ height: 24, padding: '0 8px', fontSize: 11 }}
-                        onClick={() => onInspectTask(task)}
-                      >
-                        Inspect
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        style={{ width: 24, height: 24 }}
-                        onClick={() => onDeleteTask(task.id)}
-                        title="Remove task"
-                        aria-label="Remove task"
-                      >
-                        <Trash2 size={12} strokeWidth={1.65} />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-
-        <div className="list-stack" style={{ gap: 14 }}>
-          <div className="panel-card">
-            <div className="panel-header">
-              <div className="panel-title-wrap">
-                <Globe size={15} strokeWidth={1.65} />
-                <h2 className="panel-title">Browser Adapters</h2>
-              </div>
-              <span className="preview-tag">modular</span>
-            </div>
-
-            <div className="list-stack">
-              {browserSessions.map((session) => (
-                <div key={session.id} className="task-row">
-                  <div className="task-row-top">
-                    <span
-                      className="task-instruction"
-                      style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}
-                    >
-                      <BrowserEngineSvg engine={session.engine} size={14} />
-                      {session.label}
-                    </span>
-                    <span
-                      className={`status-badge ${
-                        session.status === 'active'
-                          ? 'running'
-                          : session.status === 'standby'
-                            ? 'waiting'
-                            : ''
-                      }`}
-                    >
-                      {session.status}
+                    <span>{task.visited_urls.length} websites</span>
+                    <span>{task.result?.products?.length ?? 0} matches</span>
+                    <span style={{ marginLeft: 'auto' }}>
+                      {new Date(task.created_at).toLocaleTimeString()}
                     </span>
                   </div>
-                  <div className="task-meta">
-                    <span>{session.currentUrl}</span>
-                  </div>
-                </div>
-              ))}
-            </div>
+                </button>
+              );
+            })}
           </div>
-
-          <div className="panel-card">
-            <div className="panel-header">
-              <div className="panel-title-wrap">
-                <FileText size={15} strokeWidth={1.65} />
-                <h2 className="panel-title">Recent Reports</h2>
-              </div>
-              <span className="preview-tag">preview</span>
-            </div>
-
-            <div className="list-stack">
-              {recentReports.map((report) => (
-                <div key={report.id} className="task-row" style={{ padding: '9px 11px' }}>
-                  <div className="task-row-top">
-                    <span className="task-instruction" style={{ fontSize: 12 }}>
-                      {report.title}
-                    </span>
-                    <span className="status-badge">{report.format}</span>
-                  </div>
-                  <div className="task-meta">
-                    <span>{report.sourcesCount} sources</span>
-                    <span>Export engine in Phase 8</span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      </section>
+        </section>
+      )}
     </div>
   );
 };

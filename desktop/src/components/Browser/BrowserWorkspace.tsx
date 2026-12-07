@@ -231,7 +231,7 @@ export const BrowserWorkspace: React.FC<BrowserWorkspaceProps> = ({
           </div>
           <h1 className="newtab-title">AgentX Browser</h1>
           <p className="newtab-subtitle">
-            Browse directly in Chromium, jump to favorites &amp; top searches, or launch an AI task.
+            Browse any website directly, jump to favorites &amp; top searches, or get instant AI answers.
           </p>
         </div>
 
@@ -243,7 +243,7 @@ export const BrowserWorkspace: React.FC<BrowserWorkspaceProps> = ({
             value={promptText}
             onChange={(e) => onPromptChange(e.target.value)}
             onKeyDown={handleComposerKeyDown}
-            placeholder="Search the web, enter a URL, or tell AgentX what to research..."
+            placeholder="Search the web, enter a website URL, or ask AgentX to find & compare products..."
             aria-label="Search or AI task instruction"
           />
 
@@ -280,8 +280,8 @@ export const BrowserWorkspace: React.FC<BrowserWorkspaceProps> = ({
                 aria-label="Select browser engine"
               >
                 <option value="chromium">Chromium</option>
-                <option value="firefox">Firefox (Modular)</option>
-                <option value="webkit">WebKit (Modular)</option>
+                <option value="firefox">Firefox</option>
+                <option value="webkit">WebKit</option>
               </select>
 
               <span style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
@@ -308,7 +308,7 @@ export const BrowserWorkspace: React.FC<BrowserWorkspaceProps> = ({
                 disabled={!promptText.trim() || isSimulating}
               >
                 {isSimulating ? <SpinnerSvg size={13} /> : <Send size={13} strokeWidth={1.8} />}
-                <span>{isSimulating ? 'Running' : 'AI Task Preview'}</span>
+                <span>{isSimulating ? 'Searching...' : 'AI Search'}</span>
               </button>
             </div>
           </div>

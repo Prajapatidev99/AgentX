@@ -29,7 +29,7 @@ interface SettingsViewProps {
 const PROVIDER_DEFAULTS: Record<AIProviderId, { baseUrl: string; sampleModel: string }> = {
   'nvidia-nim': {
     baseUrl: 'https://integrate.api.nvidia.com/v1',
-    sampleModel: 'qwen/qwen2.5-72b-instruct',
+    sampleModel: 'nvidia/nemotron-3.5-lightning-30b-a3b',
   },
   gemini: {
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta',

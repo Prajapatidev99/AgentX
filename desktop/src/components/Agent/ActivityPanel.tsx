@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Activity,
   Camera,
@@ -25,6 +25,8 @@ interface ActivityPanelProps {
   preferences: UserPreferences;
   onInspectActivePage: () => Promise<PageInspectionResult | null>;
   onCaptureActiveScreenshot: () => Promise<string | null>;
+  onOpenUrlInBrowser?: (url: string) => void;
+  onOpenFullReport?: () => void;
   onStopTask: () => void;
 }
 
@@ -34,6 +36,8 @@ export const ActivityPanel: React.FC<ActivityPanelProps> = ({
   preferences,
   onInspectActivePage,
   onCaptureActiveScreenshot,
+  onOpenUrlInBrowser,
+  onOpenFullReport,
   onStopTask,
 }) => {
   const [inspecting, setInspecting] = useState(false);
@@ -45,6 +49,12 @@ export const ActivityPanel: React.FC<ActivityPanelProps> = ({
     content: string;
     reasoning?: string | null;
   } | null>(null);
+
+  useEffect(() => {
+    setPageData(null);
+    setVisionResult(null);
+    setInspectError(null);
+  }, [activeTab?.id]);
 
   const completedSteps = activity.steps.filter((s) => s.status === 'completed').length;
   const pendingSteps = activity.steps.filter((s) => s.status !== 'completed').length;
@@ -360,25 +370,34 @@ export const ActivityPanel: React.FC<ActivityPanelProps> = ({
             Websites Visited ({activity.websitesVisited.length})
           </div>
           {activity.websitesVisited.length === 0 ? (
-            <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>No websites visited yet.</div>
+            <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>No websites opened yet.</div>
           ) : (
             <div className="list-stack" style={{ gap: 6 }}>
-              {activity.websitesVisited.map((site) => (
-                <div
-                  key={site}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    fontSize: 11.5,
-                    color: 'var(--text-secondary)',
-                    wordBreak: 'break-all',
-                  }}
-                >
-                  <ExternalLink size={11} strokeWidth={1.65} style={{ flexShrink: 0 }} />
-                  <span>{site}</span>
-                </div>
-              ))}
+              {activity.websitesVisited.map((site) => {
+                let host = site;
+                try {
+                  host = new URL(site).hostname.replace(/^www\./i, '');
+                } catch {
+                  // fallback
+                }
+                return (
+                  <button
+                    key={site}
+                    type="button"
+                    onClick={() => onOpenUrlInBrowser?.(site)}
+                    title={site}
+                    className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] transition-colors"
+                    style={{
+                      background: 'var(--bg-input)',
+                      border: '1px solid var(--border-subtle)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    <span className="truncate">{host}</span>
+                    <ExternalLink size={11} strokeWidth={1.65} style={{ flexShrink: 0 }} />
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>
@@ -389,23 +408,31 @@ export const ActivityPanel: React.FC<ActivityPanelProps> = ({
           </div>
           {activity.extractedItems.length === 0 ? (
             <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-              Structured data will appear here.
+              Structured findings and answers will appear here.
             </div>
           ) : (
-            <div className="list-stack" style={{ gap: 6 }}>
+            <div className="list-stack" style={{ gap: 8 }}>
               {activity.extractedItems.map((item, idx) => (
                 <div
                   key={`${item.label}-${idx}`}
+                  className="rounded-lg p-2.5 text-xs"
                   style={{
-                    padding: '8px 10px',
-                    borderRadius: 8,
                     background: 'var(--bg-input)',
                     border: '1px solid var(--border-subtle)',
-                    fontSize: 12,
                   }}
                 >
-                  <div style={{ fontWeight: 500 }}>{item.label}</div>
-                  <div style={{ color: 'var(--text-secondary)', marginTop: 2 }}>{item.value}</div>
+                  <div
+                    className="mb-1 text-[11px] font-semibold uppercase tracking-wide"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    {item.label}
+                  </div>
+                  <div
+                    className="leading-relaxed whitespace-pre-line"
+                    style={{ color: 'var(--text-main)' }}
+                  >
+                    {item.value}
+                  </div>
                 </div>
               ))}
             </div>
@@ -413,7 +440,17 @@ export const ActivityPanel: React.FC<ActivityPanelProps> = ({
         </div>
       </div>
 
-      <div style={{ padding: 12, borderTop: '1px solid var(--border-subtle)' }}>
+      <div style={{ padding: 12, borderTop: '1px solid var(--border-subtle)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {onOpenFullReport && activity.taskId && !activity.isRunning && (
+          <button
+            type="button"
+            className="primary-btn"
+            style={{ width: '100%', height: 34 }}
+            onClick={onOpenFullReport}
+          >
+            <span>Open Full Web Results &amp; Comparison</span>
+          </button>
+        )}
         <button
           type="button"
           className="stop-task-btn"

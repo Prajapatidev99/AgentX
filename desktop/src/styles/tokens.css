@@ -48,6 +48,12 @@ html[data-theme='dark'] {
   --border-strong: oklch(0.34 0 0);
   --ring-focus: rgba(255, 255, 255, 0.24);
 
+  --background: var(--bg-main);
+  --foreground: var(--text-main);
+  --muted: var(--bg-muted);
+  --muted-foreground: var(--text-secondary);
+  --border: var(--border-subtle);
+
   --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.03), 0 12px 28px -16px rgba(0, 0, 0, 0.85);
   --shadow-composer: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 20px 44px -24px rgba(0, 0, 0, 0.9);
 }
@@ -75,6 +81,12 @@ html[data-theme='light'] {
   --border-subtle: oklch(0.92 0 0);
   --border-strong: oklch(0.84 0 0);
   --ring-focus: rgba(0, 0, 0, 0.16);
+
+  --background: var(--bg-main);
+  --foreground: var(--text-main);
+  --muted: var(--bg-muted);
+  --muted-foreground: var(--text-secondary);
+  --border: var(--border-subtle);
 
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04), 0 10px 24px -16px rgba(0, 0, 0, 0.1);
   --shadow-composer: 0 1px 3px rgba(0, 0, 0, 0.04), 0 18px 38px -22px rgba(0, 0, 0, 0.14);

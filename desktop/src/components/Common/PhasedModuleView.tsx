@@ -1,10 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Bookmark,
   Clock,
   Database,
-  Download,
   ExternalLink,
   FileBarChart2,
   FolderKanban,
@@ -36,6 +35,8 @@ import type {
   UserPreferences,
 } from '@shared/types/agentx';
 import { browserBridge } from '@/services/desktopBridge';
+import { FormattedResearchResult } from '@/components/Common/FormattedResearchResult';
+import { AvatarStack, TEAM } from '@/components/ui/xevrion-avatar-stack';
 import {
   AutomationTemplate,
   backendClient,
@@ -51,6 +52,8 @@ interface PhasedModuleViewProps {
   preferences: UserPreferences;
   tasks: PreviewTask[];
   bookmarks: BookmarkItem[];
+  focusedTaskId?: string | null;
+  onFocusedTaskChange?: (taskId: string | null) => void;
   onRefreshBrowserStores: () => Promise<void>;
   onInspectTask: (task: PreviewTask) => void;
   onDeleteTask: (taskId: string) => void;
@@ -63,6 +66,8 @@ export const PhasedModuleView: React.FC<PhasedModuleViewProps> = ({
   preferences,
   tasks,
   bookmarks,
+  focusedTaskId,
+  onFocusedTaskChange,
   onRefreshBrowserStores,
   onInspectTask,
   onDeleteTask,
@@ -87,8 +92,18 @@ export const PhasedModuleView: React.FC<PhasedModuleViewProps> = ({
   // Backend live data states
   const [backendTasks, setBackendTasks] = useState<BackendTask[]>([]);
   const [selectedTask, setSelectedTask] = useState<BackendTask | null>(null);
+  const selectedTaskIdRef = useRef<string | null>(null);
+  const focusedTaskIdRef = useRef<string | null>(focusedTaskId ?? null);
   const [researchPrompt, setResearchPrompt] = useState('');
   const [researchBusy, setResearchBusy] = useState(false);
+
+  useEffect(() => {
+    selectedTaskIdRef.current = selectedTask?.id ?? null;
+  }, [selectedTask?.id]);
+
+  useEffect(() => {
+    focusedTaskIdRef.current = focusedTaskId ?? null;
+  }, [focusedTaskId]);
 
   const [pwSessions, setPwSessions] = useState<PlaywrightSessionItem[]>([]);
   const [pwEngine, setPwEngine] = useState<BrowserEngine>('chromium');
@@ -115,9 +130,13 @@ export const PhasedModuleView: React.FC<PhasedModuleViewProps> = ({
       if (section === 'ai-research' || section === 'task-history') {
         const res = await backendClient.listTasks();
         setBackendTasks(res.items);
-        if (!selectedTask && res.items.length > 0) {
-          setSelectedTask(res.items[0]);
-        }
+        setSelectedTask((prev) => {
+          const targetId = prev?.id ?? selectedTaskIdRef.current ?? focusedTaskIdRef.current;
+          if (targetId) {
+            return res.items.find((t) => t.id === targetId) ?? prev ?? res.items[0] ?? null;
+          }
+          return res.items[0] ?? null;
+        });
       }
       if (section === 'task-history') {
         const [hist, searches, cached, stats] = await Promise.all([
@@ -159,15 +178,37 @@ export const PhasedModuleView: React.FC<PhasedModuleViewProps> = ({
     } catch (err) {
       setStatusMessage(
         err instanceof Error
-          ? `Backend unavailable (${err.message}). Ensure Python FastAPI backend is running.`
-          : 'Backend unavailable.'
+          ? `Service unavailable (${err.message}).`
+          : 'Service unavailable.'
       );
     }
-  }, [section, selectedTask]);
+  }, [section]);
 
   useEffect(() => {
     void loadSectionData();
   }, [loadSectionData]);
+
+  // Only jump selection when focusedTaskId explicitly changes from App
+  useEffect(() => {
+    if (!focusedTaskId) return;
+    const matched = backendTasks.find((t) => t.id === focusedTaskId);
+    if (matched) {
+      setSelectedTask(matched);
+    }
+  }, [focusedTaskId, backendTasks]);
+
+  // Auto-refresh AI Research while a task is actively planning or running
+  useEffect(() => {
+    if (section !== 'ai-research') return;
+    const hasActive = backendTasks.some(
+      (t) => t.status === 'Pending' || t.status === 'Planning' || t.status === 'Running'
+    );
+    if (!hasActive) return;
+    const timer = window.setInterval(() => {
+      void loadSectionData();
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [section, backendTasks, loadSectionData]);
 
   // AI Research Studio
   const handleSubmitResearch = async (e: React.FormEvent) => {
@@ -185,8 +226,9 @@ export const PhasedModuleView: React.FC<PhasedModuleViewProps> = ({
         save_to_memory: preferences.enableMemory,
       });
       setSelectedTask(res.task);
+      onFocusedTaskChange?.(res.task.id);
       setResearchPrompt('');
-      setStatusMessage(`Task ${res.task.id} started (${res.task.status}). Refreshing live status...`);
+      setStatusMessage(`Task ${res.task.id} started (${res.task.status}). Live updates active...`);
       await loadSectionData();
     } catch (err) {
       setStatusMessage(err instanceof Error ? err.message : 'Failed to start research task.');
@@ -222,10 +264,10 @@ export const PhasedModuleView: React.FC<PhasedModuleViewProps> = ({
   const handleLaunchPlaywright = async () => {
     try {
       const res = await backendClient.createPlaywrightSession(pwEngine);
-      setStatusMessage(`Launched Playwright ${res.session.engine} session (${res.session.session_id}).`);
+      setStatusMessage(`Opened ${res.session.engine} browser session (${res.session.session_id}).`);
       await loadSectionData();
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : 'Failed to launch Playwright session.');
+      setStatusMessage(err instanceof Error ? err.message : 'Failed to launch browser session.');
     }
   };
 
@@ -684,22 +726,32 @@ export const PhasedModuleView: React.FC<PhasedModuleViewProps> = ({
     );
   }
 
-  // AI Research Studio
+  // AI Search & Web Answers
   if (section === 'ai-research') {
     return (
       <div className="workspace-container view-animate">
         <section className="hero-header">
-          <div className="hero-eyebrow">
-            <Sparkles size={12} strokeWidth={1.7} />
-            <span>AUTONOMOUS AI RESEARCH &amp; COMPARISON</span>
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex flex-col gap-1">
+              <div className="hero-eyebrow">
+                <Sparkles size={12} strokeWidth={1.7} />
+                <span>AI WEB SEARCH &amp; COMPARISON</span>
+              </div>
+              <h1 className="hero-title" style={{ fontSize: 22 }}>
+                AI Web Search
+              </h1>
+              <p className="hero-subtitle">
+                Search live websites, compare products and specs, and open matching pages right in
+                your browser.
+              </p>
+            </div>
+            <div className="flex flex-col items-end gap-1.5">
+              <AvatarStack people={TEAM} max={5} size={34} label="Workspace members" />
+              <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                Workspace Crew
+              </span>
+            </div>
           </div>
-          <h1 className="hero-title" style={{ fontSize: 22 }}>
-            AI Research Studio
-          </h1>
-          <p className="hero-subtitle">
-            Run multi-source research via FastAPI + NVIDIA NIM + HTTPX/Playwright, inspect
-            comparisons, and export reports.
-          </p>
         </section>
 
         {statusMessage && <div className="alert-banner">{statusMessage}</div>}
@@ -709,11 +761,11 @@ export const PhasedModuleView: React.FC<PhasedModuleViewProps> = ({
             className="prompt-textarea"
             value={researchPrompt}
             onChange={(e) => setResearchPrompt(e.target.value)}
-            placeholder="e.g. Find the top five affordable laptops under ₹60,000, compare specs, and prepare a report..."
+            placeholder="e.g. Find the best red shirts for men, compare laptops under ₹60,000, or search any topic..."
           />
           <div className="prompt-toolbar">
             <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-              Provider: {preferences.aiProvider} • Model: {preferences.aiModel}
+              Model: {preferences.aiModel}
             </span>
             <div style={{ display: 'flex', gap: 8 }}>
               <button
@@ -726,34 +778,40 @@ export const PhasedModuleView: React.FC<PhasedModuleViewProps> = ({
               </button>
               <button type="submit" className="send-btn" disabled={researchBusy || !researchPrompt.trim()}>
                 <Send size={13} />
-                <span>{researchBusy ? 'Starting...' : 'Start Research Task'}</span>
+                <span>{researchBusy ? 'Searching...' : 'Search Web'}</span>
               </button>
             </div>
           </div>
         </form>
 
-        <div className="two-col-grid">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[290px_minmax(0,1fr)]">
           <div className="panel-card">
             <div className="panel-header">
-              <h2 className="panel-title">Research Tasks</h2>
+              <h2 className="panel-title">Recent Searches</h2>
             </div>
             <div className="list-stack">
               {backendTasks.length === 0 ? (
-                <div className="alert-banner">No research tasks yet. Submit a query above.</div>
+                <div className="alert-banner">No searches yet. Enter a query above.</div>
               ) : (
                 backendTasks.map((t) => (
                   <div
                     key={t.id}
                     className="task-row"
-                    style={{ cursor: 'pointer' }}
-                    onClick={() => setSelectedTask(t)}
+                    style={{
+                      cursor: 'pointer',
+                      borderColor: selectedTask?.id === t.id ? 'var(--border-strong)' : undefined,
+                    }}
+                    onClick={() => {
+                      setSelectedTask(t);
+                      onFocusedTaskChange?.(t.id);
+                    }}
                   >
                     <div className="task-row-top">
                       <span className="task-instruction">{t.instruction}</span>
                       <span className="status-badge">{t.status}</span>
                     </div>
                     <div className="task-meta">
-                      <span>{t.visited_urls.length} sources</span>
+                      <span>{t.visited_urls.length} websites</span>
                       <span>{new Date(t.created_at).toLocaleTimeString()}</span>
                     </div>
                   </div>
@@ -764,77 +822,20 @@ export const PhasedModuleView: React.FC<PhasedModuleViewProps> = ({
 
           <div className="panel-card">
             <div className="panel-header">
-              <h2 className="panel-title">Selected Research Result</h2>
+              <h2 className="panel-title">Web Answer &amp; Websites</h2>
               {selectedTask && (
                 <span className="status-badge">{selectedTask.status}</span>
               )}
             </div>
 
             {!selectedTask ? (
-              <div className="alert-banner">Select a task to inspect findings and export reports.</div>
+              <div className="alert-banner">Select a search on the left to view websites and comparisons.</div>
             ) : (
-              <div className="list-stack" style={{ gap: 10 }}>
-                <div style={{ fontSize: 12.5, lineHeight: 1.5, color: 'var(--text-secondary)' }}>
-                  {selectedTask.result?.summary ||
-                    selectedTask.error_message ||
-                    'Task is running or waiting... click Refresh Results.'}
-                </div>
-
-                {selectedTask.result?.comparison && selectedTask.result.comparison.rows.length > 0 && (
-                  <div style={{ overflowX: 'auto' }}>
-                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11.5 }}>
-                      <thead>
-                        <tr>
-                          {selectedTask.result.comparison.columns.map((col) => (
-                            <th
-                              key={col}
-                              style={{
-                                textAlign: 'left',
-                                padding: '6px 8px',
-                                borderBottom: '1px solid var(--border-subtle)',
-                              }}
-                            >
-                              {col}
-                            </th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {selectedTask.result.comparison.rows.map((row, idx) => (
-                          <tr key={idx}>
-                            {selectedTask.result?.comparison?.columns.map((col) => (
-                              <td
-                                key={col}
-                                style={{
-                                  padding: '6px 8px',
-                                  borderBottom: '1px solid var(--border-subtle)',
-                                  color: 'var(--text-secondary)',
-                                }}
-                              >
-                                {String(row[col] ?? 'Not available')}
-                              </td>
-                            ))}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                  {(['pdf', 'xlsx', 'csv', 'markdown', 'json'] as const).map((fmt) => (
-                    <button
-                      key={fmt}
-                      type="button"
-                      className="pill-btn"
-                      onClick={() => void handleExportTaskReport(selectedTask, fmt)}
-                    >
-                      <Download size={11} />
-                      <span>Export {fmt.toUpperCase()}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
+              <FormattedResearchResult
+                task={selectedTask}
+                onOpenUrlInBrowser={onOpenUrlInBrowser}
+                onExportReport={(task, fmt) => void handleExportTaskReport(task, fmt)}
+              />
             )}
           </div>
         </div>
@@ -842,21 +843,20 @@ export const PhasedModuleView: React.FC<PhasedModuleViewProps> = ({
     );
   }
 
-  // Multi-Browser Playwright Manager
+  // Multi-Browser Sessions Manager
   if (section === 'multi-browser') {
     return (
       <div className="workspace-container view-animate">
         <section className="hero-header">
           <div className="hero-eyebrow">
             <Layers size={12} strokeWidth={1.7} />
-            <span>MODULAR PLAYWRIGHT ADAPTERS</span>
+            <span>ISOLATED BROWSER SESSIONS</span>
           </div>
           <h1 className="hero-title" style={{ fontSize: 22 }}>
-            Multi-Browser Automation
+            Web Sessions
           </h1>
           <p className="hero-subtitle">
-            Launch isolated Chromium, Firefox, or WebKit sessions bounded by your concurrency cap (
-            {pwMaxConcurrent} max).
+            Launch isolated Chromium, Firefox, or WebKit sessions ({pwMaxConcurrent} max concurrent).
           </p>
         </section>
 
@@ -888,7 +888,7 @@ export const PhasedModuleView: React.FC<PhasedModuleViewProps> = ({
 
           <div className="list-stack">
             {pwSessions.length === 0 ? (
-              <div className="alert-banner">No active Playwright automation sessions.</div>
+              <div className="alert-banner">No active browser sessions.</div>
             ) : (
               pwSessions.map((s) => (
                 <div key={s.session_id} className="task-row">
@@ -944,20 +944,20 @@ export const PhasedModuleView: React.FC<PhasedModuleViewProps> = ({
     );
   }
 
-  // Saved Research & Memory
+  // Saved Pages & Memory
   if (section === 'saved-research') {
     return (
       <div className="workspace-container view-animate">
         <section className="hero-header">
           <div className="hero-eyebrow">
             <FolderKanban size={12} strokeWidth={1.7} />
-            <span>SQLITE AGENT MEMORY</span>
+            <span>SAVED WEB SUMMARIES</span>
           </div>
           <h1 className="hero-title" style={{ fontSize: 22 }}>
-            Saved Research &amp; Memory
+            Saved Pages &amp; Notes
           </h1>
           <p className="hero-subtitle">
-            View or delete stored research memories. Credentials and tokens are never stored.
+            View or remove saved web summaries. Credentials and private tokens are never stored.
           </p>
         </section>
 
@@ -1027,7 +1027,7 @@ export const PhasedModuleView: React.FC<PhasedModuleViewProps> = ({
             Reports
           </h1>
           <p className="hero-subtitle">
-            Exported research and comparison reports saved by the FastAPI backend.
+            Exported comparison and web reports saved locally on your device.
           </p>
         </section>
 
@@ -1044,7 +1044,7 @@ export const PhasedModuleView: React.FC<PhasedModuleViewProps> = ({
           <div className="list-stack">
             {reports.length === 0 ? (
               <div className="alert-banner">
-                No reports exported yet. Run a task in AI Research and click any Export format.
+                No reports exported yet. Run a search in AI Search and click any Export format.
               </div>
             ) : (
               reports.map((rep) => (
