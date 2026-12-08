@@ -3,6 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from backend.agent.planner import planner
 from backend.database.connection import db
 from backend.security.auth import verify_local_token
 from backend.tasks.task_manager import task_manager
@@ -21,6 +22,13 @@ class CreateTaskRequest(BaseModel):
     model: str | None = None
     base_url: str | None = None
     save_to_memory: bool = True
+
+
+class FollowUpTaskRequest(BaseModel):
+    question: str = Field(min_length=2, max_length=1000)
+    provider_id: str | None = None
+    model: str | None = None
+    base_url: str | None = None
 
 
 @router.get("")
@@ -91,3 +99,21 @@ async def delete_task(task_id: str) -> dict[str, object]:
     if not deleted:
         raise HTTPException(status_code=404, detail="Task not found")
     return {"deleted": True}
+
+
+@router.post("/{task_id}/followup")
+async def followup_task(task_id: str, body: FollowUpTaskRequest) -> dict[str, object]:
+    task = await db.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    result_data = task.get("result") or {}
+    if not isinstance(result_data, dict):
+        result_data = {}
+    return await planner.answer_followup(
+        body.question.strip(),
+        str(task.get("instruction") or ""),
+        result_data,
+        provider_id=body.provider_id,
+        model=body.model,
+        base_url=body.base_url,
+    )

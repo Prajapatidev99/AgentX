@@ -1,17 +1,21 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
   Download,
   ExternalLink,
   FileText,
+  Filter,
   Globe,
   ListChecks,
+  MessageSquare,
+  Send,
   ShoppingBag,
   Sparkles,
   Table2,
+  X,
 } from 'lucide-react';
-import type { BackendTask } from '@/services/backendClient';
+import { backendClient, type BackendTask } from '@/services/backendClient';
 
 interface FormattedResearchResultProps {
   task: BackendTask;
@@ -20,6 +24,19 @@ interface FormattedResearchResultProps {
     task: BackendTask,
     format: 'pdf' | 'xlsx' | 'csv' | 'json' | 'markdown'
   ) => void;
+}
+
+interface FollowUpEntry {
+  question: string;
+  answer: string;
+  matchingProducts: Array<{
+    name: string;
+    price?: string;
+    source?: string;
+    url: string;
+    details?: string;
+  }>;
+  usedAi: boolean;
 }
 
 function getHostname(rawUrl: string): string {
@@ -66,6 +83,19 @@ export const FormattedResearchResult: React.FC<FormattedResearchResultProps> = (
   onOpenUrlInBrowser,
   onExportReport,
 }) => {
+  const [filterText, setFilterText] = useState('');
+  const [followUpInput, setFollowUpInput] = useState('');
+  const [followUpBusy, setFollowUpBusy] = useState(false);
+  const [followUps, setFollowUps] = useState<FollowUpEntry[]>([]);
+  const [followUpError, setFollowUpError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setFilterText('');
+    setFollowUpInput('');
+    setFollowUps([]);
+    setFollowUpError(null);
+  }, [task.id]);
+
   const result = task.result;
   const isInProgress =
     task.status === 'Pending' || task.status === 'Planning' || task.status === 'Running';
@@ -117,12 +147,52 @@ export const FormattedResearchResult: React.FC<FormattedResearchResultProps> = (
     );
   }
 
-  const products = result.products ?? [];
+  const allProducts = result.products ?? [];
   const comparison = result.comparison;
   const keyFindings = result.key_findings ?? [];
   const sources = result.sources?.length ? result.sources : task.visited_urls;
   const limitations = result.limitations ?? [];
-  const summaryParagraphs = cleanDisplaySummary(result.summary || '', products.length, sources.length);
+  const summaryParagraphs = cleanDisplaySummary(result.summary || '', allProducts.length, sources.length);
+
+  const normalizedFilter = filterText.trim().toLowerCase();
+  const filteredProducts = normalizedFilter
+    ? allProducts.filter((p) => {
+        const blob = `${p.name} ${p.price} ${p.source ?? ''} ${p.details ?? ''} ${p.url}`.toLowerCase();
+        return blob.includes(normalizedFilter);
+      })
+    : allProducts;
+
+  const filteredRows =
+    comparison && normalizedFilter
+      ? comparison.rows.filter((row) =>
+          Object.values(row).some((val) => String(val ?? '').toLowerCase().includes(normalizedFilter))
+        )
+      : comparison?.rows ?? [];
+
+  const handleAskFollowUp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = followUpInput.trim();
+    if (!q || followUpBusy) return;
+    setFollowUpBusy(true);
+    setFollowUpError(null);
+    try {
+      const res = await backendClient.askTaskFollowUp(task.id, { question: q });
+      setFollowUps((prev) => [
+        ...prev,
+        {
+          question: q,
+          answer: res.answer,
+          matchingProducts: res.matching_products ?? [],
+          usedAi: res.used_ai,
+        },
+      ]);
+      setFollowUpInput('');
+    } catch (err) {
+      setFollowUpError(err instanceof Error ? err.message : 'Unable to answer follow-up.');
+    } finally {
+      setFollowUpBusy(false);
+    }
+  };
 
   return (
     <div className="flex flex-col gap-4">
@@ -160,13 +230,119 @@ export const FormattedResearchResult: React.FC<FormattedResearchResultProps> = (
         </div>
       </div>
 
+      {/* Interactive Filter + Follow-Up Question Bar */}
+      <div className="grid grid-cols-1 gap-2 md:grid-cols-[240px_minmax(0,1fr)]">
+        <div className="relative flex items-center">
+          <Filter
+            size={13}
+            className="pointer-events-none absolute left-3"
+            style={{ color: 'var(--text-muted)' }}
+          />
+          <input
+            type="text"
+            className="form-input w-full pl-8 pr-7"
+            value={filterText}
+            onChange={(e) => setFilterText(e.target.value)}
+            placeholder="Filter items, price, or site..."
+            aria-label="Filter results"
+          />
+          {filterText && (
+            <button
+              type="button"
+              onClick={() => setFilterText('')}
+              className="absolute right-2 rounded p-0.5"
+              style={{ color: 'var(--text-muted)' }}
+              aria-label="Clear filter"
+            >
+              <X size={12} />
+            </button>
+          )}
+        </div>
+
+        <form className="flex items-center gap-2" onSubmit={(e) => void handleAskFollowUp(e)}>
+          <div className="relative flex flex-1 items-center">
+            <MessageSquare
+              size={13}
+              className="pointer-events-none absolute left-3"
+              style={{ color: 'var(--text-muted)' }}
+            />
+            <input
+              type="text"
+              className="form-input w-full pl-8"
+              value={followUpInput}
+              onChange={(e) => setFollowUpInput(e.target.value)}
+              placeholder="Ask a follow-up (e.g. cheapest option, only under ₹150)..."
+              aria-label="Follow-up question"
+            />
+          </div>
+          <button
+            type="submit"
+            className="pill-btn shrink-0"
+            style={{ height: 34 }}
+            disabled={followUpBusy || !followUpInput.trim()}
+          >
+            <Send size={12} />
+            <span>{followUpBusy ? 'Thinking...' : 'Ask'}</span>
+          </button>
+        </form>
+      </div>
+
+      {followUpError && <div className="alert-banner">{followUpError}</div>}
+
+      {/* Follow-Up Q&A Responses */}
+      {followUps.length > 0 && (
+        <div className="flex flex-col gap-2">
+          {followUps.map((entry, i) => (
+            <div
+              key={i}
+              className="flex flex-col gap-2 rounded-xl p-3.5"
+              style={{
+                background: 'var(--bg-card-elevated)',
+                border: '1px solid var(--border-strong)',
+              }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold" style={{ color: 'var(--text-main)' }}>
+                  Q: {entry.question}
+                </span>
+                <span className="preview-tag">{entry.usedAi ? 'AI Follow-Up' : 'Filtered'}</span>
+              </div>
+              <p className="m-0 text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                {entry.answer}
+              </p>
+              {entry.matchingProducts.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {entry.matchingProducts.map((mp, idx) => (
+                    <button
+                      key={`${mp.url}-${idx}`}
+                      type="button"
+                      className="pill-btn"
+                      style={{ height: 24, fontSize: 11 }}
+                      onClick={() => onOpenUrlInBrowser(mp.url)}
+                    >
+                      <ExternalLink size={10} />
+                      <span className="max-w-[200px] truncate">
+                        {mp.name} {mp.price ? `(${mp.price})` : ''}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* 2. Top Matching Products & Websites */}
-      {products.length > 0 && (
+      {filteredProducts.length > 0 && (
         <div className="flex flex-col gap-2.5">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-1.5 text-xs font-semibold" style={{ color: 'var(--text-main)' }}>
               <ShoppingBag size={13} />
-              <span>Matching Results ({products.length})</span>
+              <span>
+                Matching Results ({filteredProducts.length}
+                {normalizedFilter ? ` of ${allProducts.length}` : ''})
+              </span>
             </div>
             <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
               Opens directly in Browser
@@ -174,7 +350,7 @@ export const FormattedResearchResult: React.FC<FormattedResearchResultProps> = (
           </div>
 
           <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-            {products.slice(0, 8).map((prod, idx) => (
+            {filteredProducts.slice(0, 8).map((prod, idx) => (
               <div
                 key={`${prod.url}-${idx}`}
                 className="flex gap-3 rounded-xl p-3 transition-colors"
@@ -241,13 +417,17 @@ export const FormattedResearchResult: React.FC<FormattedResearchResultProps> = (
         </div>
       )}
 
+      {normalizedFilter && filteredProducts.length === 0 && allProducts.length > 0 && (
+        <div className="alert-banner">No matching items for "{filterText}". Clear filter to show all {allProducts.length} items.</div>
+      )}
+
       {/* 3. Side-by-Side Comparison Table */}
-      {comparison && comparison.rows.length > 0 && (
+      {comparison && filteredRows.length > 0 && (
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-1.5 text-xs font-semibold" style={{ color: 'var(--text-main)' }}>
               <Table2 size={13} />
-              <span>Comparison Table ({comparison.rows.length})</span>
+              <span>Comparison Table ({filteredRows.length})</span>
             </div>
             {comparison.missing_fields_count > 0 && (
               <span className="preview-tag">
@@ -281,7 +461,7 @@ export const FormattedResearchResult: React.FC<FormattedResearchResultProps> = (
                 </tr>
               </thead>
               <tbody>
-                {comparison.rows.map((row, idx) => (
+                {filteredRows.map((row, idx) => (
                   <tr
                     key={idx}
                     style={{
@@ -297,7 +477,7 @@ export const FormattedResearchResult: React.FC<FormattedResearchResultProps> = (
                           className="px-3 py-2 align-top"
                           style={{
                             borderBottom:
-                              idx === comparison.rows.length - 1
+                              idx === filteredRows.length - 1
                                 ? 'none'
                                 : '1px solid var(--border-subtle)',
                             color: 'var(--text-secondary)',

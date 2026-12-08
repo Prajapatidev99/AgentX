@@ -201,5 +201,109 @@ class AgentPlanner:
             "conclusion": "Browse any website card below to view full details.",
         }
 
+    async def answer_followup(
+        self,
+        question: str,
+        task_instruction: str,
+        result_data: dict[str, Any],
+        *,
+        provider_id: str | None = None,
+        model: str | None = None,
+        base_url: str | None = None,
+    ) -> dict[str, Any]:
+        import json
+        import re
+
+        products = result_data.get("products") or []
+        compact_products = [
+            {
+                "name": str(p.get("name", ""))[:120],
+                "price": p.get("price"),
+                "source": p.get("source"),
+                "url": str(p.get("url", ""))[:220],
+                "details": str(p.get("details", ""))[:140],
+            }
+            for p in products[:15]
+            if isinstance(p, dict)
+        ]
+        payload = json.dumps(
+            {
+                "original_query": task_instruction,
+                "follow_up_question": question,
+                "summary": result_data.get("summary", ""),
+                "products": compact_products,
+                "key_findings": (result_data.get("key_findings") or [])[:6],
+                "sources": (result_data.get("sources") or [])[:6],
+            },
+            ensure_ascii=False,
+        )[:12000]
+
+        try:
+            resp = await self._complete_with_fallback(
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            "You answer follow-up questions strictly using the verified products, prices, "
+                            "findings, and URLs in the provided JSON. Never invent prices or items not present. "
+                            "Return valid JSON ONLY: {\"answer\": \"clear concise answer for a normal user\", "
+                            "\"matched_urls\": [\"url1\", ...]}."
+                        ),
+                    },
+                    {"role": "user", "content": payload},
+                ],
+                provider_id=provider_id,
+                model=model,
+                base_url=base_url,
+                temperature=0.1,
+                max_tokens=900,
+                expect_json=True,
+            )
+            if isinstance(resp.parsed_json, dict) and resp.parsed_json.get("answer"):
+                matched_urls = [
+                    str(u) for u in (resp.parsed_json.get("matched_urls") or []) if isinstance(u, str)
+                ]
+                matching_products = [
+                    p for p in compact_products if p.get("url") in matched_urls
+                ]
+                return {
+                    "answer": str(resp.parsed_json["answer"]).strip(),
+                    "matching_products": matching_products[:8],
+                    "used_ai": True,
+                }
+        except AIProviderError:
+            pass
+
+        # Deterministic price/keyword fallback if AI is temporarily unavailable
+        lower_q = question.lower()
+        max_price_match = re.search(r"(?:under|below|less than|<|upto|up to)\s*(?:₹|rs\.?|inr|\$)?\s*([0-9][0-9,]*)", lower_q)
+        max_price = int(max_price_match.group(1).replace(",", "")) if max_price_match else None
+        terms = [w for w in re.findall(r"[a-z0-9]{3,}", lower_q) if w not in {"under", "below", "less", "than", "show", "only", "which", "find", "compare", "best"}]
+
+        filtered: list[dict[str, Any]] = []
+        for p in compact_products:
+            text_blob = f"{p.get('name', '')} {p.get('details', '')} {p.get('source', '')}".lower()
+            if max_price is not None:
+                pm = re.search(r"([0-9][0-9,]*)", str(p.get("price") or ""))
+                if not pm or int(pm.group(1).replace(",", "")) > max_price:
+                    continue
+            if terms and not any(t in text_blob for t in terms):
+                if max_price is None:
+                    continue
+            filtered.append(p)
+
+        if filtered:
+            preview = "; ".join(f"{p['name'][:50]} ({p.get('price', 'See site')})" for p in filtered[:3])
+            return {
+                "answer": f"Found {len(filtered)} matching option(s): {preview}.",
+                "matching_products": filtered[:8],
+                "used_ai": False,
+            }
+        return {
+            "answer": "No extracted items matched that exact filter. Try broadening your question or opening a website card directly.",
+            "matching_products": [],
+            "used_ai": False,
+        }
+
 
 planner = AgentPlanner()

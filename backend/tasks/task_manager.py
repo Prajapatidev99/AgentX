@@ -222,8 +222,24 @@ class TaskManager:
             async def _fetch_one(u: str) -> ExtractedPageData:
                 async with semaphore:
                     await self._wait_if_paused(task_id)
-                    await self._log(task_id, "visit", f"Inspecting {u}")
-                    return await extractor.extract_url(u, use_browser=False, engine=engine)
+                    await self._log(task_id, "visit", f"Opening {u}")
+                    data = await extractor.extract_url(u, use_browser=False, engine=engine)
+                    await self._broadcast(
+                        {
+                            "type": "task_visit",
+                            "task_id": task_id,
+                            "url": data.url,
+                            "method": data.method,
+                            "products_found": len(data.products),
+                        }
+                    )
+                    if data.error is None:
+                        await self._log(
+                            task_id,
+                            "visit",
+                            f"Loaded {u} via {data.method} ({len(data.products)} items)",
+                        )
+                    return data
 
             extracted_pages = await asyncio.gather(*(_fetch_one(u) for u in urls))
             visited_urls = [p.url for p in extracted_pages]

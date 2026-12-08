@@ -25,7 +25,12 @@ import {
   persistPreferences,
   pickTaskAttachments,
 } from '@/services/desktopBridge';
-import { backendClient, BackendOfflineError, type BackendTask } from '@/services/backendClient';
+import {
+  backendClient,
+  BackendOfflineError,
+  connectTaskEventsWebSocket,
+  type BackendTask,
+} from '@/services/backendClient';
 import {
   INITIAL_ACTIVITY_STATE,
 } from '@/services/samplePreviewData';
@@ -146,6 +151,181 @@ export const App: React.FC = () => {
       window.clearTimeout(backendRefreshTimer);
     };
   }, [refreshBrowserStores]);
+
+  const applyTaskToActivity = useCallback((task: BackendTask, statusLabelOverride?: string) => {
+    const planSteps =
+      task.plan?.steps && task.plan.steps.length > 0
+        ? task.plan.steps.map((st, idx) => ({
+            id: `plan-${idx}`,
+            label: st.step,
+            status:
+              task.status === 'Completed'
+                ? ('completed' as const)
+                : idx === 0 && task.status === 'Running'
+                  ? ('completed' as const)
+                  : task.status === 'Running'
+                    ? ('in_progress' as const)
+                    : ('pending' as const),
+            detail: st.detail,
+          }))
+        : [
+            {
+              id: 'p1',
+              label: 'Create structured task plan',
+              status: task.status === 'Planning' ? ('in_progress' as const) : ('completed' as const),
+            },
+            {
+              id: 'p2',
+              label: 'Search and visit multiple web sources',
+              status:
+                task.status === 'Completed'
+                  ? ('completed' as const)
+                  : task.visited_urls.length > 0
+                    ? ('in_progress' as const)
+                    : ('pending' as const),
+            },
+            {
+              id: 'p3',
+              label: 'Extract, compare, and verify findings',
+              status: task.status === 'Completed' ? ('completed' as const) : ('pending' as const),
+            },
+          ];
+
+    const progress =
+      task.status === 'Completed' || task.status === 'Failed' || task.status === 'Cancelled'
+        ? 100
+        : task.status === 'Planning'
+          ? 25
+          : task.visited_urls.length > 0
+            ? 75
+            : 50;
+
+    const isTerminal =
+      task.status === 'Completed' ||
+      task.status === 'Failed' ||
+      task.status === 'Cancelled' ||
+      task.status === 'Waiting for User';
+
+    const extractedPreview: Array<{ label: string; value: string }> = [];
+    if (task.result?.summary) {
+      extractedPreview.push({ label: 'Answer Summary', value: task.result.summary });
+    }
+    if (task.result?.products && task.result.products.length > 0) {
+      for (const prod of task.result.products.slice(0, 4)) {
+        extractedPreview.push({
+          label: prod.name,
+          value: `${prod.price || 'See page'} • ${prod.source || prod.url}`,
+        });
+      }
+    }
+    if (task.result?.comparison?.rows && task.result.comparison.rows.length > 0) {
+      extractedPreview.push({
+        label: 'Comparison Ready',
+        value: `${task.result.comparison.rows.length} item(s) compared across ${task.result.sources.length} verified source(s).`,
+      });
+    }
+    if (task.result?.key_findings && task.result.key_findings.length > 0) {
+      extractedPreview.push({
+        label: 'Key Takeaways',
+        value: task.result.key_findings
+          .slice(0, 3)
+          .map((f, i) => `${i + 1}. ${f}`)
+          .join('\n'),
+      });
+    }
+    if (task.result?.conclusion) {
+      extractedPreview.push({ label: 'Recommendation', value: task.result.conclusion });
+    }
+    if (task.error_message) {
+      extractedPreview.push({ label: 'Error', value: task.error_message });
+    }
+
+    setActivity({
+      taskId: task.id,
+      taskTitle: task.instruction,
+      statusLabel: statusLabelOverride || task.status,
+      isRunning: !isTerminal,
+      isPreviewSimulation: false,
+      currentBrowser: `${task.engine.toUpperCase()} • Live Browser`,
+      websitesVisited: task.visited_urls,
+      steps: planSteps,
+      extractedItems: extractedPreview,
+      progressPercent: progress,
+    });
+
+    return isTerminal;
+  }, []);
+
+  useEffect(() => {
+    if (!isElectronRuntime()) return;
+
+    return connectTaskEventsWebSocket((evt) => {
+      if (evt.type === 'task_plan') {
+        setBackendTasks((prev) =>
+          prev.map((t) => (t.id === evt.task_id ? { ...t, plan: evt.plan, status: evt.status } : t))
+        );
+      } else if (evt.type === 'task_status') {
+        setBackendTasks((prev) =>
+          prev.map((t) => (t.id === evt.task_id ? { ...t, status: evt.status } : t))
+        );
+      } else if (evt.type === 'task_visit') {
+        setBackendTasks((prev) =>
+          prev.map((t) =>
+            t.id === evt.task_id && !t.visited_urls.includes(evt.url)
+              ? { ...t, visited_urls: [...t.visited_urls, evt.url] }
+              : t
+          )
+        );
+      } else if (evt.type === 'task_completed') {
+        setBackendTasks((prev) =>
+          prev.map((t) =>
+            t.id === evt.task_id ? { ...t, status: evt.status, result: evt.result } : t
+          )
+        );
+      } else if (evt.type === 'task_failed') {
+        setBackendTasks((prev) =>
+          prev.map((t) =>
+            t.id === evt.task_id ? { ...t, status: evt.status, error_message: evt.error } : t
+          )
+        );
+      }
+
+      if (evt.task_id !== activeBackendTaskIdRef.current) return;
+
+      if (evt.type === 'task_log') {
+        setActivity((prev) => ({ ...prev, statusLabel: evt.message }));
+      } else if (evt.type === 'task_visit') {
+        setActivity((prev) => ({
+          ...prev,
+          websitesVisited: prev.websitesVisited.includes(evt.url)
+            ? prev.websitesVisited
+            : [...prev.websitesVisited, evt.url],
+          progressPercent: Math.max(prev.progressPercent, 65),
+        }));
+      } else if (evt.type === 'task_plan' && evt.plan?.steps?.length) {
+        setActivity((prev) => ({
+          ...prev,
+          progressPercent: Math.max(prev.progressPercent, 35),
+          steps: evt.plan!.steps.map((st, idx) => ({
+            id: `plan-${idx}`,
+            label: st.step,
+            status: idx === 0 ? 'in_progress' : 'pending',
+            detail: st.detail,
+          })),
+        }));
+      } else if (evt.type === 'task_completed' || evt.type === 'task_failed') {
+        void backendClient.getTask(evt.task_id).then(({ task, logs }) => {
+          setBackendTasks((prev) =>
+            prev.some((t) => t.id === task.id)
+              ? prev.map((t) => (t.id === task.id ? task : t))
+              : [task, ...prev]
+          );
+          const latestLog = logs.length > 0 ? logs[logs.length - 1].message : task.status;
+          applyTaskToActivity(task, latestLog);
+        });
+      }
+    });
+  }, [applyTaskToActivity]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', preferences.theme);
@@ -391,9 +571,9 @@ export const App: React.FC = () => {
       setFocusedBackendTaskId(backendTaskId);
       setBackendTasks((prev) => [created.task, ...prev.filter((t) => t.id !== backendTaskId)]);
 
-      // Poll real backend task progress & logs until terminal state
+      // Poll real backend task progress as resilient backup alongside WebSocket events
       while (!activeRunCancelledRef.current) {
-        await new Promise((r) => setTimeout(r, 1200));
+        await new Promise((r) => setTimeout(r, 1500));
         if (activeRunCancelledRef.current) return;
 
         const { task, logs } = await backendClient.getTask(backendTaskId);
@@ -403,106 +583,7 @@ export const App: React.FC = () => {
             : [task, ...prev]
         );
         const latestLog = logs.length > 0 ? logs[logs.length - 1].message : task.status;
-
-        const planSteps =
-          task.plan?.steps && task.plan.steps.length > 0
-            ? task.plan.steps.map((st, idx) => ({
-                id: `plan-${idx}`,
-                label: st.step,
-                status:
-                  task.status === 'Completed'
-                    ? ('completed' as const)
-                    : idx === 0 && task.status === 'Running'
-                      ? ('completed' as const)
-                      : task.status === 'Running'
-                        ? ('in_progress' as const)
-                        : ('pending' as const),
-                detail: st.detail,
-              }))
-            : [
-                {
-                  id: 'p1',
-                  label: 'Create structured task plan',
-                  status: task.status === 'Planning' ? ('in_progress' as const) : ('completed' as const),
-                },
-                {
-                  id: 'p2',
-                  label: 'Search and visit multiple web sources',
-                  status:
-                    task.status === 'Completed'
-                      ? ('completed' as const)
-                      : task.visited_urls.length > 0
-                        ? ('in_progress' as const)
-                        : ('pending' as const),
-                },
-                {
-                  id: 'p3',
-                  label: 'Extract, compare, and verify findings',
-                  status: task.status === 'Completed' ? ('completed' as const) : ('pending' as const),
-                },
-              ];
-
-        const progress =
-          task.status === 'Completed' || task.status === 'Failed' || task.status === 'Cancelled'
-            ? 100
-            : task.status === 'Planning'
-              ? 25
-              : task.visited_urls.length > 0
-                ? 75
-                : 50;
-
-        const isTerminal =
-          task.status === 'Completed' ||
-          task.status === 'Failed' ||
-          task.status === 'Cancelled' ||
-          task.status === 'Waiting for User';
-
-        const extractedPreview: Array<{ label: string; value: string }> = [];
-        if (task.result?.summary) {
-          extractedPreview.push({ label: 'Answer Summary', value: task.result.summary });
-        }
-        if (task.result?.products && task.result.products.length > 0) {
-          for (const prod of task.result.products.slice(0, 4)) {
-            extractedPreview.push({
-              label: prod.name,
-              value: `${prod.price || 'See page'} • ${prod.source || prod.url}`,
-            });
-          }
-        }
-        if (task.result?.comparison?.rows && task.result.comparison.rows.length > 0) {
-          extractedPreview.push({
-            label: 'Comparison Ready',
-            value: `${task.result.comparison.rows.length} item(s) compared across ${task.result.sources.length} verified source(s).`,
-          });
-        }
-        if (task.result?.key_findings && task.result.key_findings.length > 0) {
-          extractedPreview.push({
-            label: 'Key Takeaways',
-            value: task.result.key_findings
-              .slice(0, 3)
-              .map((f, i) => `${i + 1}. ${f}`)
-              .join('\n'),
-          });
-        }
-        if (task.result?.conclusion) {
-          extractedPreview.push({ label: 'Recommendation', value: task.result.conclusion });
-        }
-        if (task.error_message) {
-          extractedPreview.push({ label: 'Error', value: task.error_message });
-        }
-
-        setActivity({
-          taskId: backendTaskId,
-          taskTitle: task.instruction,
-          statusLabel: latestLog,
-          isRunning: !isTerminal,
-          isPreviewSimulation: false,
-          currentBrowser: `${task.engine.toUpperCase()} • Live Browser`,
-          websitesVisited: task.visited_urls,
-          steps: planSteps,
-          extractedItems: extractedPreview,
-          progressPercent: progress,
-        });
+        const isTerminal = applyTaskToActivity(task, latestLog);
 
         if (isTerminal) {
           activeBackendTaskIdRef.current = null;

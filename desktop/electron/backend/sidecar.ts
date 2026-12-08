@@ -48,6 +48,12 @@ export class BackendSidecarManager {
   }
 
   private resolveRepoRoot(): string {
+    const packagedRoot =
+      typeof process.resourcesPath === 'string' ? process.resourcesPath : '';
+    if (packagedRoot && fs.existsSync(path.join(packagedRoot, 'backend', 'api', 'main.py'))) {
+      return packagedRoot;
+    }
+
     let current = __dirname;
     for (let i = 0; i < 6; i += 1) {
       if (fs.existsSync(path.join(current, 'backend', 'api', 'main.py'))) {

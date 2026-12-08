@@ -1,17 +1,14 @@
-# AgentX – Autonomous Multi-Browser AI Agent
+# AgentX – AI Web Browser & Workspace
 
-AgentX is a modular AI-powered desktop browser combining an Electron + React + TypeScript workspace with a Python FastAPI + Asyncio + Playwright + SQLite autonomous backend.
+AgentX combines an Electron + React + TypeScript + Tailwind CSS desktop browser with a local Python FastAPI + Asyncio + Playwright + SQLite backend.
 
-## Implemented Architecture & Phases
+## Architecture & Key Capabilities
 
-- **Phase 1 – Desktop Foundation**: Electron security shell (`contextIsolation`, `sandbox`, `nodeIntegration: false`), Baroworks monochrome dark/light themes, collapsible sidebar, dashboard, activity monitor, and settings.
-- **Phase 2 – Browser Workspace**: Chrome-style multi-tab strip, unified omnibox (search + URL), navigation controls (`Back`, `Forward`, `Reload/Stop`, `Home`), bookmarks bar, browser history, page zoom, fullscreen, sandboxed Chromium `WebContentsView`, and Active Tab DOM Copilot.
-- **Phase 3 – Python FastAPI Backend & Sidecar**: Local FastAPI server (`127.0.0.1:8000`) auto-launched by Electron Main with an ephemeral session `Bearer` token, `/health` diagnostics, and async SQLite persistence (`backend/database/schema.sql`, structured for PostgreSQL migration).
-- **Phase 4 – AI Provider Abstraction & NVIDIA NIM**: Provider interface (`backend/ai/provider.py`) with NVIDIA NIM / OpenAI-compatible adapter (`backend/ai/nvidia_nim.py`), dynamic `/v1/models` verification, configurable model names (e.g., `qwen/qwen2.5-72b-instruct`), and rate-limit/timeout/JSON error handling.
-- **Phase 5 & 7 – Playwright Browser Automation & Multi-Browser**: Controlled action schema validation (`backend/browsers/base.py`), `BrowserManager` concurrency limiting and crash recovery (`backend/browsers/manager.py`), and modular `Chromium`, `Firefox`, and `WebKit` adapters.
-- **Phase 6 – AI Agent Core**: Structured JSON `AgentPlanner`, `TaskManager`, `VerificationManager`, `ErrorRecoveryManager`, and prompt-injection boundary (`backend/security/sanitizer.py`).
-- **Phase 8 – Extraction, Comparison & Reports**: Lightweight `HTTPX + BeautifulSoup` extraction with Playwright fallback, missing-field (`"Not available"`) and price-conflict detection, and exports to **PDF, Excel (.xlsx), CSV, JSON, and Markdown**.
-- **Phase 9 & 10 – Security, Memory, Templates & Scheduler**: Credential stripping in SQLite `AgentMemory`, sensitive-action confirmation gates, reusable workflow templates, and scheduled task definitions.
+- **Desktop Browser Shell**: Electron security shell (`contextIsolation`, `sandbox`, `nodeIntegration: false`), dark/light token themes, collapsible sidebar with interactive slide logo, Tailwind CSS v4 + shadcn/motion `AvatarStack`, Chrome-style multi-tab strip, unified omnibox, navigation controls, bookmarks, browser history, local page cache, and Active Tab DOM/Vision inspection.
+- **Dynamic Backend Sidecar & WebSocket Streaming**: Electron's `BackendSidecarManager` launches a local FastAPI sidecar on a dynamic free `127.0.0.1:<port>` with an ephemeral `Bearer` token, `/health` diagnostics, async SQLite persistence (`backend/database/schema.sql`), and live `/ws/events` WebSocket streaming for search progress, site visits, and answers.
+- **AI Search, Planning & Model Fallback**: OpenAI-compatible AI provider adapter (`backend/ai/nvidia_nim.py`) supporting NVIDIA NIM defaults (`nvidia/nemotron-3.5-lightning-30b-a3b` & `nvidia/nemotron-3.5-super-vl-120b-a12b`) with automatic fallback to the configured backend model, rate-limit/timeout retries, and strict prompt-injection boundary checks (`backend/security/sanitizer.py`).
+- **JS-Aware Extraction, Full-Display Results & Follow-Up Q&A**: `HTTPX + BeautifulSoup` extraction upgrades automatically to Playwright browser rendering (`Chromium`, `Firefox`, `WebKit`) for JS-heavy pages while respecting human-verification gates. Results render full-width with product cards, thumbnails, direct site links, comparison tables, live result filtering, conversational follow-up Q&A (`POST /api/v1/tasks/{task_id}/followup`), and exports to **PDF, Excel (.xlsx), CSV, JSON, and Markdown**.
+- **Saved Pages, Automations & Schedules**: SQLite credential-stripped saved summaries, reusable workflow templates, and schedule definitions.
 
 ## Development Environment Requirements
 
@@ -31,13 +28,12 @@ python -m venv .venv
 .\.venv\Scripts\playwright install chromium
 ```
 
-Optional (for NVIDIA NIM AI planning & synthesis):
-Copy `backend/.env.example` to `backend/.env` and set `NVIDIA_API_KEY=...`. Never commit `.env` or put API keys in `desktop/`.
+Configure AI credentials safely in `backend/.env` (copy from `backend/.env.example`, set `NVIDIA_API_KEY=...`; never commit `.env` or place API keys in `desktop/`).
 
-Run backend unit tests:
+Run backend tests:
 ```bash
 cd d:\AgentX
-.\backend\.venv\Scripts\python.exe -m pytest backend/tests
+.\backend\.venv\Scripts\python.exe -m pytest backend/tests -v
 ```
 
 ### 2. Desktop Application (`desktop/`)
@@ -48,11 +44,13 @@ npm install
 npm run dev
 ```
 
-*(Electron automatically launches and connects to the local FastAPI backend when `backend/.venv` is present.)*
+*(Electron automatically spawns the local FastAPI backend on an available localhost port when `backend/.venv` is present.)*
 
-### Build & Typecheck
+### 3. Typecheck, Build & Desktop Packaging
 
 ```bash
 cd desktop
-npm run build
+npm run build        # Typecheck + Vite bundle + Electron compilation
+npm run pack         # Unpacked desktop bundle in desktop/release/
+npm run dist:win     # Windows NSIS installer in desktop/release/
 ```

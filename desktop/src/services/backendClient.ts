@@ -271,6 +271,30 @@ export const backendClient = {
   deleteTask: (taskId: string) =>
     apiRequest<{ deleted: boolean }>(`/api/v1/tasks/${taskId}`, { method: 'DELETE' }),
 
+  askTaskFollowUp: (
+    taskId: string,
+    payload: {
+      question: string;
+      provider_id?: string;
+      model?: string;
+      base_url?: string;
+    }
+  ) =>
+    apiRequest<{
+      answer: string;
+      matching_products: Array<{
+        name: string;
+        price?: string;
+        source?: string;
+        url: string;
+        details?: string;
+      }>;
+      used_ai: boolean;
+    }>(`/api/v1/tasks/${taskId}/followup`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   listPlaywrightSessions: () =>
     apiRequest<{ max_concurrent: number; sessions: PlaywrightSessionItem[] }>(
       '/api/v1/browsers/sessions'
@@ -351,3 +375,108 @@ export const backendClient = {
       body: JSON.stringify(payload),
     }),
 };
+
+export type TaskSocketEvent =
+  | { type: 'task_status'; task_id: string; status: string }
+  | {
+      type: 'task_log';
+      task_id: string;
+      step: string;
+      message: string;
+      level: string;
+      timestamp: string;
+    }
+  | {
+      type: 'task_plan';
+      task_id: string;
+      plan: BackendTask['plan'];
+      status: string;
+    }
+  | {
+      type: 'task_visit';
+      task_id: string;
+      url: string;
+      method: string;
+      products_found: number;
+    }
+  | {
+      type: 'task_completed';
+      task_id: string;
+      status: string;
+      result: BackendTask['result'];
+    }
+  | {
+      type: 'task_failed';
+      task_id: string;
+      status: string;
+      error: string;
+    };
+
+export function connectTaskEventsWebSocket(
+  onEvent: (event: TaskSocketEvent) => void,
+  onStatusChange?: (connected: boolean) => void
+): () => void {
+  let closed = false;
+  let ws: WebSocket | null = null;
+  let reconnectTimer: number | null = null;
+
+  const connect = async () => {
+    if (closed) return;
+    try {
+      const conn = await getBackendConnection(true);
+      if (closed || !conn.running || !conn.baseUrl) {
+        onStatusChange?.(false);
+        reconnectTimer = window.setTimeout(() => void connect(), 2500);
+        return;
+      }
+      const wsBase = conn.baseUrl.replace(/^http/i, 'ws');
+      const tokenQuery = conn.token ? `?token=${encodeURIComponent(conn.token)}` : '';
+      ws = new WebSocket(`${wsBase}/ws/events${tokenQuery}`);
+
+      ws.onopen = () => {
+        onStatusChange?.(true);
+      };
+
+      ws.onmessage = (msg) => {
+        try {
+          const parsed = JSON.parse(String(msg.data)) as TaskSocketEvent;
+          if (parsed && typeof parsed.type === 'string') {
+            onEvent(parsed);
+          }
+        } catch {
+          // ignore malformed messages
+        }
+      };
+
+      ws.onerror = () => {
+        onStatusChange?.(false);
+      };
+
+      ws.onclose = () => {
+        onStatusChange?.(false);
+        if (!closed) {
+          reconnectTimer = window.setTimeout(() => void connect(), 2500);
+        }
+      };
+    } catch {
+      onStatusChange?.(false);
+      if (!closed) {
+        reconnectTimer = window.setTimeout(() => void connect(), 3000);
+      }
+    }
+  };
+
+  void connect();
+
+  return () => {
+    closed = true;
+    if (reconnectTimer !== null) {
+      window.clearTimeout(reconnectTimer);
+    }
+    try {
+      ws?.close();
+    } catch {
+      // ignore close errors
+    }
+  };
+}

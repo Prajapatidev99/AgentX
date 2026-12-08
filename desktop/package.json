@@ -2,7 +2,7 @@
   "name": "agentx-desktop",
   "version": "0.1.0",
   "private": true,
-  "description": "AgentX Autonomous Multi-Browser AI Agent Desktop Application",
+  "description": "AgentX AI Web Browser & Workspace Desktop Application",
   "main": "dist-electron/desktop/electron/main.js",
   "scripts": {
     "dev": "concurrently -k -n VITE,ELECTRON -c cyan,magenta \"npm run dev:vite\" \"npm run dev:electron\"",
@@ -11,6 +11,8 @@
     "build:electron": "tsc -p tsconfig.electron.json",
     "build:web": "vite build",
     "build": "npm run typecheck && npm run build:web && npm run build:electron",
+    "pack": "npm run build && electron-builder --config electron-builder.json --dir",
+    "dist:win": "npm run build && electron-builder --config electron-builder.json --win",
     "start:electron": "npm run build && node scripts/launch-electron.cjs",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.electron.json --noEmit"
   },
@@ -30,6 +32,7 @@
     "concurrently": "^9.1.2",
     "cross-env": "^7.0.3",
     "electron": "^36.2.0",
+    "electron-builder": "^26.18.0",
     "tailwindcss": "^4.3.5",
     "typescript": "^5.8.3",
     "vite": "^6.3.5",

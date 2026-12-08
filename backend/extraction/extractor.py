@@ -1,15 +1,16 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 
 import httpx
 from bs4 import BeautifulSoup
 
-from backend.browsers.manager import browser_manager
+from backend.browsers.manager import AUTH_OR_BOT_SIGNALS, browser_manager
 from backend.security.sanitizer import (
     detect_prompt_injection_signals,
     is_safe_http_url,
@@ -49,9 +50,54 @@ EMAIL_RE = re.compile(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}")
 PHONE_RE = re.compile(r"(?:\+\d{1,3}[\s.-]|\(\d{2,4}\)[\s.-]?)\d{3,5}[\s.-]?\d{3,5}")
 PRICE_RE = re.compile(r"(?:₹|\$|€|£|INR|USD|Rs\.?)\s?[0-9][0-9,]*(?:\.\d{1,2})?")
 
+JS_SHELL_MARKERS = (
+    "enable javascript",
+    "please turn on javascript",
+    "javascript is required",
+    "you need to enable javascript",
+)
+
+JS_HEAVY_RETAIL_HOSTS = (
+    "flipkart.com",
+    "myntra.com",
+    "ajio.com",
+    "meesho.com",
+    "croma.com",
+    "reliancedigital.in",
+    "nykaa.com",
+    "tatacliq.com",
+)
+
+
+def _needs_browser_upgrade(url: str, light: ExtractedPageData) -> bool:
+    if light.error is not None:
+        return True
+    lower_text = light.text_content.lower()
+    # Respect anti-bot / human-verification gates without trying to bypass
+    if any(sig in lower_text for sig in AUTH_OR_BOT_SIGNALS):
+        return False
+    if any(marker in lower_text for marker in JS_SHELL_MARKERS):
+        return True
+    has_priced = any(
+        p.get("price") not in (None, "", "Not available") for p in light.products
+    )
+    host = (urlparse(url).hostname or "").lower()
+    is_js_retail = any(host.endswith(domain) for domain in JS_HEAVY_RETAIL_HOSTS)
+    if is_js_retail and not has_priced:
+        return True
+    if len(light.text_content) < 240:
+        return True
+    if not (has_priced or light.tables):
+        return True
+    return False
+
 
 class DataExtractor:
     """Extracts structured items, product cards, tables, and contacts via HTTPX or Playwright."""
+
+    def __init__(self) -> None:
+        # Serialize Playwright fallback extractions safely within concurrency limits
+        self._browser_sem = asyncio.Semaphore(1)
 
     async def extract_url(
         self, url: str, *, use_browser: bool = False, engine: str = "chromium"
@@ -62,15 +108,29 @@ class DataExtractor:
         light: ExtractedPageData | None = None
         if not use_browser:
             light = await self._extract_http(url)
-            # Prefer Playwright if HTTP failed, had minimal text, or yielded no priced cards
-            has_priced = any(
-                p.get("price") not in (None, "", "Not available") for p in light.products
-            )
-            if light.error is None and len(light.text_content) >= 240 and (has_priced or light.tables):
+            if not _needs_browser_upgrade(url, light):
                 return light
+            # Respect explicit human-verification / CAPTCHA gate without attempting bypass
+            lower_text = light.text_content.lower()
+            if any(sig in lower_text for sig in AUTH_OR_BOT_SIGNALS):
+                return ExtractedPageData(
+                    url=light.url,
+                    title=light.title,
+                    method=light.method,
+                    text_content=light.text_content,
+                    error="Site requested human verification or CAPTCHA (manual action required).",
+                )
 
-        pw_res = await self._extract_playwright(url, engine=engine)
+        async with self._browser_sem:
+            pw_res = await self._extract_playwright(url, engine=engine)
         if pw_res.error is None:
+            if (
+                light is not None
+                and light.error is None
+                and len(light.products) > len(pw_res.products)
+                and len(pw_res.text_content) < 200
+            ):
+                return light
             return pw_res
         if light is not None and light.error is None:
             return light
@@ -126,8 +186,15 @@ class DataExtractor:
             page = managed.active_page if managed else None
             if page is not None and not page.is_closed():
                 try:
+                    await page.wait_for_selector(
+                        "li.product-base, [data-component-type='s-search-result'], [data-id], article",
+                        timeout=2200,
+                    )
+                except Exception:
+                    pass
+                try:
                     await page.mouse.wheel(0, 900)
-                    await page.wait_for_timeout(900)
+                    await page.wait_for_timeout(850)
                 except Exception:
                     pass
                 html = await page.content()

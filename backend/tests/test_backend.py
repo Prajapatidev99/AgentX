@@ -10,7 +10,12 @@ from backend.ai.nvidia_nim import OpenAICompatibleProvider, _extract_json_payloa
 from backend.ai.provider import AIProviderError
 from backend.browsers.base import validate_browser_action
 from backend.database.connection import db
-from backend.extraction.extractor import build_comparison_matrix, extractor
+from backend.extraction.extractor import (
+    ExtractedPageData,
+    _needs_browser_upgrade,
+    build_comparison_matrix,
+    extractor,
+)
 from backend.reports.generator import generate_report
 from backend.security.sanitizer import (
     detect_prompt_injection_signals,
@@ -228,3 +233,62 @@ def test_fastapi_endpoints_and_bearer_auth(tmp_path: Path, monkeypatch: pytest.M
         )
         assert no_key_vision.status_code == 400
         assert no_key_vision.json()["detail"]["code"] == "missing_api_key"
+
+        # Test follow-up filtering endpoint with deterministic fallback when key unset
+        asyncio.run(
+            db.create_task(
+                {
+                    "id": "task-followup-1",
+                    "instruction": "find iphone covers under 200",
+                    "status": "Completed",
+                    "engine": "chromium",
+                    "plan": None,
+                    "visited_urls": ["https://example.com/a", "https://example.com/b"],
+                    "extracted_data": [],
+                    "result": {
+                        "summary": "Found 2 covers.",
+                        "products": [
+                            {"name": "Slim Case", "price": "₹129", "url": "https://example.com/a", "source": "ShopA"},
+                            {"name": "Armor Case", "price": "₹199", "url": "https://example.com/b", "source": "ShopB"},
+                        ],
+                        "key_findings": [],
+                        "sources": ["https://example.com/a", "https://example.com/b"],
+                    },
+                    "error_message": None,
+                    "requires_user_action": False,
+                    "user_action_reason": None,
+                    "created_at": "2026-12-08T00:00:00Z",
+                    "started_at": "2026-12-08T00:00:00Z",
+                    "completed_at": "2026-12-08T00:00:10Z",
+                }
+            )
+        )
+        fu_resp = client.post(
+            "/api/v1/tasks/task-followup-1/followup",
+            headers=headers,
+            json={"question": "show only under ₹150"},
+        )
+        assert fu_resp.status_code == 200
+        fu_data = fu_resp.json()
+        assert len(fu_data["matching_products"]) == 1
+        assert fu_data["matching_products"][0]["name"] == "Slim Case"
+
+
+def test_browser_upgrade_heuristics_respect_captcha() -> None:
+    js_retail = ExtractedPageData(
+        url="https://www.flipkart.com/search?q=iphone",
+        title="Flipkart",
+        method="httpx+bs4",
+        text_content="x" * 400,
+        products=[],
+    )
+    assert _needs_browser_upgrade(js_retail.url, js_retail) is True
+
+    gated_page = ExtractedPageData(
+        url="https://www.flipkart.com/search?q=iphone",
+        title="Verify",
+        method="httpx+bs4",
+        text_content="Please verify you are human to continue shopping on our website." + (" " * 220),
+        products=[],
+    )
+    assert _needs_browser_upgrade(gated_page.url, gated_page) is False
