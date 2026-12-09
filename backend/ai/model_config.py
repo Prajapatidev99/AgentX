@@ -30,7 +30,7 @@ def create_ai_provider(
         return OpenAICompatibleProvider(
             provider_id="custom-openai",
             base_url=base_url or settings.ai_base_url or "http://127.0.0.1:11434/v1",
-            api_key=settings.nvidia_api_key,
+            api_key=settings.custom_api_key or settings.nvidia_api_key,
         )
 
     # Default fallback to OpenAI-compatible adapter for configurable URLs

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -159,6 +160,7 @@ class TaskManager:
         save_to_memory: bool,
     ) -> None:
         try:
+            task_started = time.monotonic()
             await db.update_task(task_id, {"status": "Planning"})
             await self._broadcast({"type": "task_status", "task_id": task_id, "status": "Planning"})
             await self._log(task_id, "planning", "Generating structured execution plan...")
@@ -215,7 +217,7 @@ class TaskManager:
                     search_hits.setdefault(r.url.split("#")[0], r)
                     candidate_urls.append(r.url)
 
-            urls = search_manager.deduplicate_urls(candidate_urls)[:6]
+            urls = search_manager.deduplicate_urls(candidate_urls)[:4]
             if not urls:
                 raise RuntimeError("No accessible target URLs or search results were found for this query.")
 
@@ -224,11 +226,24 @@ class TaskManager:
 
             semaphore = asyncio.Semaphore(get_settings().max_concurrent_browsers)
 
-            async def _fetch_one(u: str) -> ExtractedPageData:
+            async def _fetch_one(u: str, per_site_timeout: float = 16.0) -> ExtractedPageData:
                 async with semaphore:
                     await self._wait_if_paused(task_id)
                     await self._log(task_id, "visit", f"Opening {u}")
-                    data = await extractor.extract_url(u, use_browser=False, engine=engine)
+                    try:
+                        data = await asyncio.wait_for(
+                            extractor.extract_url(
+                                u, use_browser=False, engine=engine, goal_hint=instruction
+                            ),
+                            timeout=per_site_timeout,
+                        )
+                    except asyncio.TimeoutError:
+                        data = ExtractedPageData(
+                            url=u,
+                            title="",
+                            method="timeout",
+                            error="Timed out loading website.",
+                        )
                     await self._broadcast(
                         {
                             "type": "task_visit",
@@ -248,8 +263,55 @@ class TaskManager:
 
             extracted_pages = await asyncio.gather(*(_fetch_one(u) for u in urls))
             visited_urls = [p.url for p in extracted_pages]
-
             valid_pages = [p for p in extracted_pages if p.error is None]
+
+            # Self-correction reflection pass when initial pages lack priced items or rich tables/text
+            has_priced_items = any(
+                pr.get("price") not in (None, "", "Not available")
+                for vp in valid_pages
+                for pr in vp.products
+            )
+            has_rich_details = any(
+                len(vp.tables) > 0 or len(vp.products) >= 2 or len(vp.text_content) >= 900
+                for vp in valid_pages
+            )
+            elapsed = time.monotonic() - task_started
+            if ai_available and not has_priced_items and not has_rich_details and elapsed < 26.0:
+                weak_reason = (
+                    "All initial websites failed or restricted extraction."
+                    if not valid_pages
+                    else "Initial pages lacked priced products, tables, or detailed content."
+                )
+                await self._log(task_id, "reflect", "Refining search queries for stronger results...")
+                refined_queries = await planner.refine_search_queries(
+                    instruction,
+                    list(plan.search_queries),
+                    weak_reason,
+                    provider_id=provider_id,
+                    model=model,
+                    base_url=base_url,
+                )
+                if refined_queries:
+                    seen_urls = {u.split("#")[0] for u in urls}
+                    retry_candidates: list[str] = []
+                    for rq in refined_queries[:1]:
+                        await self._log(task_id, "search", f"Self-correcting search: {rq}")
+                        r_hits = await search_manager.search_web(rq, max_results=3, engine=engine)
+                        for r in r_hits:
+                            canonical_r = r.url.split("#")[0]
+                            search_hits.setdefault(canonical_r, r)
+                            if canonical_r not in seen_urls:
+                                seen_urls.add(canonical_r)
+                                retry_candidates.append(r.url)
+                    retry_urls = search_manager.deduplicate_urls(retry_candidates)[:2]
+                    if retry_urls:
+                        extra_pages = await asyncio.gather(
+                            *(_fetch_one(u, per_site_timeout=12.0) for u in retry_urls)
+                        )
+                        extracted_pages.extend(extra_pages)
+                        visited_urls = [p.url for p in extracted_pages]
+                        valid_pages = [p for p in extracted_pages if p.error is None]
+
             if not valid_pages:
                 if not search_hits:
                     first_err = extracted_pages[0].error or "All target websites failed to load."

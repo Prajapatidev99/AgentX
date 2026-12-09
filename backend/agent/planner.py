@@ -305,5 +305,97 @@ class AgentPlanner:
             "used_ai": False,
         }
 
+    async def extract_from_screenshot(
+        self,
+        url: str,
+        image_data_url: str,
+        *,
+        goal_hint: str = "",
+        provider_id: str | None = None,
+        base_url: str | None = None,
+    ) -> dict[str, Any]:
+        settings = get_settings()
+        provider = create_ai_provider(provider_id=provider_id, base_url=base_url)
+        prompt = (
+            "Inspect this webpage screenshot and extract ONLY concrete visible items, products, "
+            "or schedule rows shown on screen. Never invent unseen text or prices. "
+            f"{f'Target goal: {goal_hint}. ' if goal_hint else ''}"
+            'Return valid JSON ONLY: {"products": [{"name": str, "price": str, "details": str}], '
+            '"summary": str}.'
+        )
+        resp = await provider.complete(
+            messages=[
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": prompt},
+                        {"type": "image_url", "image_url": {"url": image_data_url}},
+                    ],
+                }
+            ],
+            model=settings.ai_vision_model,
+            temperature=0.1,
+            max_tokens=1100,
+            expect_json=True,
+            enable_thinking=False,
+        )
+        if not isinstance(resp.parsed_json, dict):
+            return {"products": [], "summary": ""}
+        return resp.parsed_json
+
+    async def refine_search_queries(
+        self,
+        instruction: str,
+        previous_queries: list[str],
+        weak_reason: str,
+        *,
+        provider_id: str | None = None,
+        model: str | None = None,
+        base_url: str | None = None,
+    ) -> list[str]:
+        import json
+
+        payload = json.dumps(
+            {
+                "user_instruction": instruction,
+                "previous_queries": previous_queries,
+                "issue": weak_reason,
+            },
+            ensure_ascii=False,
+        )
+        try:
+            resp = await self._complete_with_fallback(
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            "Previous search queries yielded sparse or blocked results. "
+                            "Generate 2 different, sharper 4-7 word web search queries (not repeating previous_queries) "
+                            "to find direct product pages, price lists, or official listings. "
+                            'Return JSON ONLY: {"queries": ["q1", "q2"]}.'
+                        ),
+                    },
+                    {"role": "user", "content": payload},
+                ],
+                provider_id=provider_id,
+                model=model,
+                base_url=base_url,
+                temperature=0.25,
+                max_tokens=300,
+                expect_json=True,
+            )
+            if isinstance(resp.parsed_json, dict):
+                raw_q = resp.parsed_json.get("queries") or []
+                prev_lower = {q.strip().lower() for q in previous_queries}
+                cleaned = [
+                    str(q).strip()
+                    for q in raw_q
+                    if isinstance(q, str) and q.strip() and q.strip().lower() not in prev_lower
+                ]
+                return cleaned[:2]
+        except AIProviderError:
+            pass
+        return []
+
 
 planner = AgentPlanner()

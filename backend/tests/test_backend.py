@@ -334,6 +334,108 @@ def test_schedule_runner_triggers_due_schedule(tmp_path: Path, monkeypatch: pyte
     asyncio.run(_run())
 
 
+def test_autonomous_vision_fallback_and_reflection_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from backend.search.search_manager import SearchResultItem, search_manager
+    from backend.tasks.task_manager import task_manager
+    from backend.agent.planner import TaskPlan, planner
+    import asyncio
+
+    # 1. Test Vision screenshot supplementation
+    parsed = ExtractedPageData(
+        url="https://shop.example/item",
+        title="Canvas Product",
+        method="playwright-chromium",
+        text_content="Minimal text",
+    )
+
+    class FakePage:
+        async def screenshot(self, **_kwargs):
+            return b"fake-jpeg-bytes"
+
+    async def fake_extract_screenshot(url: str, image_data_url: str, **_kwargs):
+        assert image_data_url.startswith("data:image/jpeg;base64,")
+        return {
+            "products": [
+                {"name": "Visual Widget Pro", "price": "₹299", "details": "Blue anodized finish"}
+            ],
+            "summary": "Screenshot confirms Visual Widget Pro at ₹299.",
+        }
+
+    monkeypatch.setattr(planner, "extract_from_screenshot", fake_extract_screenshot)
+    asyncio.run(extractor._supplement_with_vision(FakePage(), parsed, goal_hint="widget"))
+    assert parsed.method == "playwright-chromium+vision"
+    assert len(parsed.products) == 1
+    assert parsed.products[0]["price"] == "₹299"
+    assert "Visual Widget Pro at ₹299" in parsed.text_content
+
+    # 2. Test self-correction reflection loop when pass-1 pages are sparse
+    monkeypatch.setenv("AGENTX_DB_PATH", str(tmp_path / "reflect.db"))
+    db.db_path = tmp_path / "reflect.db"
+
+    async def fake_plan(instruction: str, **_kwargs):
+        return TaskPlan(objective=instruction, search_queries=["weak query"], used_ai=True)
+
+    async def fake_refine(instruction: str, previous_queries: list[str], weak_reason: str, **_kwargs):
+        assert previous_queries == ["weak query"]
+        return ["sharp product query"]
+
+    async def fake_search(query: str, max_results: int = 8, engine: str = "chromium"):
+        if query == "weak query":
+            return [SearchResultItem(title="Sparse Page", url="https://sparse.example/p1", snippet="...")]
+        return [SearchResultItem(title="Rich Shop", url="https://rich.example/p2", snippet="₹179 cover")]
+
+    async def fake_extract(url: str, **_kwargs):
+        if "sparse.example" in url:
+            return ExtractedPageData(
+                url=url,
+                title="Sparse Page",
+                method="httpx+bs4",
+                text_content="Too short.",
+                products=[],
+            )
+        return ExtractedPageData(
+            url=url,
+            title="Rich Shop",
+            method="playwright-chromium+vision",
+            text_content="Detailed catalog listing " * 40,
+            products=[{"name": "Budget Cover", "price": "₹179", "url": url}],
+        )
+
+    async def fake_synth(instruction: str, sources_payload: list[dict], **_kwargs):
+        return {
+            "summary": "Recovered Budget Cover at ₹179 after refining search.",
+            "comparison_records": [],
+            "verified_findings": ["Budget Cover available at ₹179"],
+            "missing_or_unverified": [],
+            "limitations": [],
+            "conclusion": "Done",
+        }
+
+    monkeypatch.setattr(planner, "create_plan", fake_plan)
+    monkeypatch.setattr(planner, "refine_search_queries", fake_refine)
+    monkeypatch.setattr(search_manager, "search_web", fake_search)
+    monkeypatch.setattr("backend.tasks.task_manager.extractor.extract_url", fake_extract)
+    monkeypatch.setattr(planner, "synthesize_findings", fake_synth)
+
+    async def _run_reflect() -> None:
+        await db.connect()
+        try:
+            rec = await task_manager.start_task("find budget cover", save_to_memory=False)
+            await task_manager._running_jobs[rec["id"]]
+            saved = await db.get_task(rec["id"])
+            assert saved is not None
+            assert saved["status"] == "Completed"
+            assert any("rich.example" in u for u in saved["visited_urls"])
+            assert saved["result"]["products"][0]["name"] == "Budget Cover"
+            assert saved["result"]["products"][0]["price"] == "₹179"
+        finally:
+            await db.close()
+
+    asyncio.run(_run_reflect())
+
+
 def test_error_recovery_and_search_snippet_fallback(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -352,6 +454,7 @@ def test_error_recovery_and_search_snippet_fallback(
     assert "Call log:" not in decision.message
     assert "Browser tab" in decision.message
 
+    monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
     monkeypatch.setenv("AGENTX_DB_PATH", str(tmp_path / "fallback.db"))
     db.db_path = tmp_path / "fallback.db"
 
@@ -397,3 +500,158 @@ def test_error_recovery_and_search_snippet_fallback(
             await db.close()
 
     asyncio.run(_run())
+
+
+def test_autonomous_vision_fallback_and_reflection_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from backend.search.search_manager import SearchResultItem, search_manager
+    from backend.tasks.task_manager import task_manager
+    from backend.agent.planner import TaskPlan, planner
+    import asyncio
+
+    # 1. Test Vision screenshot supplementation
+    parsed = ExtractedPageData(
+        url="https://shop.example/item",
+        title="Canvas Product",
+        method="playwright-chromium",
+        text_content="Minimal text",
+    )
+
+    class FakePage:
+        async def screenshot(self, **_kwargs):
+            return b"fake-jpeg-bytes"
+
+    async def fake_extract_screenshot(url: str, image_data_url: str, **_kwargs):
+        assert image_data_url.startswith("data:image/jpeg;base64,")
+        return {
+            "products": [
+                {"name": "Visual Widget Pro", "price": "₹299", "details": "Blue anodized finish"}
+            ],
+            "summary": "Screenshot confirms Visual Widget Pro at ₹299.",
+        }
+
+    monkeypatch.setattr(planner, "extract_from_screenshot", fake_extract_screenshot)
+    asyncio.run(extractor._supplement_with_vision(FakePage(), parsed, goal_hint="widget"))
+    assert parsed.method == "playwright-chromium+vision"
+    assert len(parsed.products) == 1
+    assert parsed.products[0]["price"] == "₹299"
+    assert "Visual Widget Pro at ₹299" in parsed.text_content
+
+    # 2. Test self-correction reflection loop when pass-1 pages are sparse
+    monkeypatch.setenv("AGENTX_DB_PATH", str(tmp_path / "reflect.db"))
+    db.db_path = tmp_path / "reflect.db"
+
+    async def fake_plan(instruction: str, **_kwargs):
+        return TaskPlan(objective=instruction, search_queries=["weak query"], used_ai=True)
+
+    async def fake_refine(instruction: str, previous_queries: list[str], weak_reason: str, **_kwargs):
+        assert previous_queries == ["weak query"]
+        return ["sharp product query"]
+
+    async def fake_search(query: str, max_results: int = 8, engine: str = "chromium"):
+        if query == "weak query":
+            return [SearchResultItem(title="Sparse Page", url="https://sparse.example/p1", snippet="...")]
+        return [SearchResultItem(title="Rich Shop", url="https://rich.example/p2", snippet="₹179 cover")]
+
+    async def fake_extract(url: str, **_kwargs):
+        if "sparse.example" in url:
+            return ExtractedPageData(
+                url=url,
+                title="Sparse Page",
+                method="httpx+bs4",
+                text_content="Too short.",
+                products=[],
+            )
+        return ExtractedPageData(
+            url=url,
+            title="Rich Shop",
+            method="playwright-chromium+vision",
+            text_content="Detailed catalog listing " * 40,
+            products=[{"name": "Budget Cover", "price": "₹179", "url": url}],
+        )
+
+    async def fake_synth(instruction: str, sources_payload: list[dict], **_kwargs):
+        return {
+            "summary": "Recovered Budget Cover at ₹179 after refining search.",
+            "comparison_records": [],
+            "verified_findings": ["Budget Cover available at ₹179"],
+            "missing_or_unverified": [],
+            "limitations": [],
+            "conclusion": "Done",
+        }
+
+    monkeypatch.setattr(planner, "create_plan", fake_plan)
+    monkeypatch.setattr(planner, "refine_search_queries", fake_refine)
+    monkeypatch.setattr(search_manager, "search_web", fake_search)
+    monkeypatch.setattr("backend.tasks.task_manager.extractor.extract_url", fake_extract)
+    monkeypatch.setattr(planner, "synthesize_findings", fake_synth)
+
+    async def _run_reflect() -> None:
+        await db.connect()
+        try:
+            rec = await task_manager.start_task("find budget cover", save_to_memory=False)
+            await task_manager._running_jobs[rec["id"]]
+            saved = await db.get_task(rec["id"])
+            assert saved is not None
+            assert saved["status"] == "Completed"
+            assert any("rich.example" in u for u in saved["visited_urls"])
+            assert saved["result"]["products"][0]["name"] == "Budget Cover"
+            assert saved["result"]["products"][0]["price"] == "₹179"
+        finally:
+            await db.close()
+
+    asyncio.run(_run_reflect())
+
+
+def test_provider_api_key_management_is_masked_and_persisted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("AGENTX_API_TOKEN", "key-admin-token")
+    monkeypatch.setenv("AGENTX_DATA_DIR", str(tmp_path / "user-data"))
+    monkeypatch.setenv("AGENTX_DB_PATH", str(tmp_path / "user-data" / "keys.db"))
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+
+    from backend.api.main import app
+
+    db.db_path = tmp_path / "user-data" / "keys.db"
+    secret_sample = "AIzaTestSecretKey1234567890"
+
+    with TestClient(app) as client:
+        assert client.get("/api/v1/ai/keys").status_code == 401
+        headers = {"Authorization": "Bearer key-admin-token"}
+
+        # Reject invalid control characters / empty keys
+        bad = client.post(
+            "/api/v1/ai/keys",
+            headers=headers,
+            json={"provider_id": "gemini", "api_key": "bad\nINJECT=1"},
+        )
+        assert bad.status_code == 400
+
+        # Save valid key and ensure only masked preview is ever returned
+        saved = client.post(
+            "/api/v1/ai/keys",
+            headers=headers,
+            json={"provider_id": "gemini", "api_key": secret_sample},
+        )
+        assert saved.status_code == 200
+        body = saved.json()
+        assert body["configured"] is True
+        assert secret_sample not in saved.text
+        assert body["masked_key"] == "AIza...7890"
+
+        listed = client.get("/api/v1/ai/keys", headers=headers)
+        assert listed.status_code == 200
+        assert secret_sample not in listed.text
+        assert listed.json()["keys"]["gemini"]["configured"] is True
+        assert listed.json()["keys"]["gemini"]["masked_key"] == "AIza...7890"
+
+        env_file = tmp_path / "user-data" / ".env"
+        assert env_file.exists()
+        assert f'GEMINI_API_KEY="{secret_sample}"' in env_file.read_text(encoding="utf-8")
+
+        cleared = client.delete("/api/v1/ai/keys/gemini", headers=headers)
+        assert cleared.status_code == 200
+        assert cleared.json()["configured"] is False
+        assert "GEMINI_API_KEY=" not in env_file.read_text(encoding="utf-8")

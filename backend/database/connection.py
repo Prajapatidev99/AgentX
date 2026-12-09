@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -8,7 +9,14 @@ import aiosqlite
 
 from backend.config import get_settings
 
-SCHEMA_PATH = Path(__file__).resolve().parent / "schema.sql"
+SCHEMA_PATH = (
+    Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+    / "backend"
+    / "database"
+    / "schema.sql"
+    if getattr(sys, "frozen", False)
+    else Path(__file__).resolve().parent / "schema.sql"
+)
 
 
 class Database:
@@ -27,6 +35,19 @@ class Database:
         schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
         await self._conn.executescript(schema_sql)
         await self._conn.commit()
+
+    async def fail_interrupted_tasks(self) -> int:
+        """Mark leftover in-progress tasks as interrupted after a process restart."""
+        cur = await self.conn.execute(
+            """
+            UPDATE tasks
+            SET status = 'Failed',
+                error_message = COALESCE(error_message, 'Interrupted when AgentX backend restarted.')
+            WHERE status IN ('Pending', 'Planning', 'Running')
+            """
+        )
+        await self.conn.commit()
+        return cur.rowcount
 
     async def close(self) -> None:
         if self._conn is not None:

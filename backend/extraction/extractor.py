@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import re
 from dataclasses import dataclass, field
@@ -11,6 +12,7 @@ import httpx
 from bs4 import BeautifulSoup
 
 from backend.browsers.manager import AUTH_OR_BOT_SIGNALS, browser_manager
+from backend.config import get_settings
 from backend.security.sanitizer import (
     detect_prompt_injection_signals,
     is_safe_http_url,
@@ -100,7 +102,13 @@ class DataExtractor:
         self._browser_sem = asyncio.Semaphore(1)
 
     async def extract_url(
-        self, url: str, *, use_browser: bool = False, engine: str = "chromium"
+        self,
+        url: str,
+        *,
+        use_browser: bool = False,
+        engine: str = "chromium",
+        goal_hint: str = "",
+        allow_vision: bool = True,
     ) -> ExtractedPageData:
         if not is_safe_http_url(url):
             return ExtractedPageData(url=url, title="", method="rejected", error="Unsafe URL")
@@ -122,7 +130,20 @@ class DataExtractor:
                 )
 
         async with self._browser_sem:
-            pw_res = await self._extract_playwright(url, engine=engine)
+            try:
+                pw_res = await asyncio.wait_for(
+                    self._extract_playwright(
+                        url, engine=engine, goal_hint=goal_hint, allow_vision=allow_vision
+                    ),
+                    timeout=14.0,
+                )
+            except asyncio.TimeoutError:
+                pw_res = ExtractedPageData(
+                    url=url,
+                    title="",
+                    method=f"playwright-{engine}",
+                    error="Timed out loading website in browser.",
+                )
         if pw_res.error is None:
             if (
                 light is not None
@@ -138,7 +159,7 @@ class DataExtractor:
 
     async def _extract_http(self, url: str) -> ExtractedPageData:
         try:
-            async with httpx.AsyncClient(timeout=14.0, follow_redirects=True) as client:
+            async with httpx.AsyncClient(timeout=7.5, follow_redirects=True) as client:
                 resp = await client.get(
                     url,
                     headers={
@@ -159,7 +180,14 @@ class DataExtractor:
 
         return self.parse_html(str(resp.url), resp.text, method="httpx+bs4")
 
-    async def _extract_playwright(self, url: str, engine: str = "chromium") -> ExtractedPageData:
+    async def _extract_playwright(
+        self,
+        url: str,
+        engine: str = "chromium",
+        *,
+        goal_hint: str = "",
+        allow_vision: bool = True,
+    ) -> ExtractedPageData:
         session = None
         try:
             session = await browser_manager.create_session(engine=engine)  # type: ignore[arg-type]
@@ -216,6 +244,18 @@ class DataExtractor:
                                 parsed.products.append(dp)
                         # Prefer priced items first
                         parsed.products.sort(key=lambda item: item.get("price") in (None, "", "Not available"))
+
+                # Autonomous Vision AI fallback if DOM lacked priced products and tables
+                has_priced_items = any(
+                    p.get("price") not in (None, "", "Not available") for p in parsed.products
+                )
+                if (
+                    allow_vision
+                    and not has_priced_items
+                    and not parsed.tables
+                    and get_settings().nvidia_api_key
+                ):
+                    await self._supplement_with_vision(page, parsed, goal_hint=goal_hint)
                 return parsed
 
             text = nav.content_snippet
@@ -237,6 +277,56 @@ class DataExtractor:
         finally:
             if session is not None:
                 await browser_manager.close_session(session.session_id)
+
+    async def _supplement_with_vision(
+        self, page: Any, parsed: ExtractedPageData, *, goal_hint: str = ""
+    ) -> None:
+        """Uses Vision AI on the rendered tab screenshot when DOM extraction finds no priced items."""
+        try:
+            from backend.agent.planner import planner
+
+            shot_bytes = await page.screenshot(type="jpeg", quality=72, full_page=False)
+            if not shot_bytes:
+                return
+            data_url = f"data:image/jpeg;base64,{base64.b64encode(shot_bytes).decode('ascii')}"
+            vis = await planner.extract_from_screenshot(
+                parsed.url, data_url, goal_hint=goal_hint
+            )
+            vis_products = vis.get("products") if isinstance(vis, dict) else None
+            added = False
+            if isinstance(vis_products, list):
+                existing_names = {str(p.get("name", "")).lower() for p in parsed.products}
+                for item in vis_products[:6]:
+                    if not isinstance(item, dict):
+                        continue
+                    name = sanitize_untrusted_text(str(item.get("name") or ""), 140)
+                    price = sanitize_untrusted_text(str(item.get("price") or "Not available"), 40)
+                    details = sanitize_untrusted_text(str(item.get("details") or ""), 180)
+                    if not name or name.lower() in existing_names:
+                        continue
+                    existing_names.add(name.lower())
+                    parsed.products.append(
+                        {
+                            "name": name,
+                            "price": price,
+                            "url": parsed.url,
+                            "image": None,
+                            "details": details or "Extracted visually from page screenshot",
+                        }
+                    )
+                    if price and price != "Not available" and price not in parsed.prices:
+                        parsed.prices.append(price)
+                    added = True
+            vis_summary = sanitize_untrusted_text(str(vis.get("summary") or ""), 500) if isinstance(vis, dict) else ""
+            if vis_summary:
+                parsed.text_content = (
+                    f"{parsed.text_content}\nVisual Screenshot Summary: {vis_summary}".strip()
+                )
+            if added or vis_summary:
+                parsed.method = f"{parsed.method}+vision"
+        except Exception:
+            # Never fail page extraction if optional Vision fallback raises
+            return
 
     async def _extract_dom_products(self, page: Any, base_url: str) -> list[dict[str, Any]]:
         try:

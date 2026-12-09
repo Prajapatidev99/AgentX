@@ -1,0 +1,127 @@
+name: Build Windows Installer
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      create_release:
+        description: "Publish installer to GitHub Releases (tag runs always publish)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Create backend venv and install dependencies
+        shell: cmd
+        run: |
+          python -m venv backend\.venv
+          backend\.venv\Scripts\python.exe -m pip install --upgrade pip
+          backend\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt "pyinstaller>=6.0"
+
+      - name: Run backend tests
+        shell: cmd
+        run: |
+          backend\.venv\Scripts\python.exe -m pytest backend\tests -v
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: "desktop/package-lock.json"
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Build standalone backend and Windows installer
+        working-directory: desktop
+        run: npm run dist:win
+
+      - name: Verify packaged sidecar executable and clean bundle
+        shell: pwsh
+        run: |
+          $beDir = "desktop/release/win-unpacked/resources/backend"
+          $beExe = "$beDir/agentx-backend.exe"
+          if (-not (Test-Path $beExe)) { throw "Missing packaged backend executable: $beExe" }
+          if (Test-Path "$beDir/.venv") { throw "Packaged backend must not bundle .venv" }
+          if (Test-Path "$beDir/.env") { throw "Packaged backend must not bundle .env" }
+
+          $tmp = Join-Path $env:RUNNER_TEMP "agentx-smoke-data"
+          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+          $env:AGENTX_HOST = "127.0.0.1"
+          $env:AGENTX_PORT = "18775"
+          $env:AGENTX_DATA_DIR = $tmp
+          $env:AGENTX_API_TOKEN = "ci-smoke-token"
+
+          $proc = Start-Process -FilePath $beExe -PassThru -WindowStyle Hidden
+          try {
+            $healthy = $false
+            for ($i = 0; $i -lt 30; $i++) {
+              Start-Sleep -Milliseconds 500
+              if ($proc.HasExited) { throw "Packaged backend exited prematurely with code $($proc.ExitCode)" }
+              try {
+                $h = Invoke-RestMethod -Uri "http://127.0.0.1:18775/health" -TimeoutSec 2
+                if ($h.status -eq "ok") {
+                  $healthy = $true
+                  break
+                }
+              } catch {}
+            }
+            if (-not $healthy) { throw "Packaged backend failed to answer /health" }
+            $tasks = Invoke-RestMethod -Uri "http://127.0.0.1:18775/api/v1/tasks" -Headers @{ Authorization = "Bearer ci-smoke-token" } -TimeoutSec 3
+            if (-not (Test-Path "$tmp/agentx.db")) { throw "SQLite database was not initialized in AGENTX_DATA_DIR" }
+            Write-Host "Packaged backend verified: tasks=$($tasks.items.Count)"
+          } finally {
+            if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+          }
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AgentX-Windows-Installer
+          path: |
+            desktop/release/AgentX Setup *.exe
+            desktop/release/AgentX Setup *.exe.blockmap
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.create_release)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = if ("${{ github.ref }}" -like "refs/tags/*") {
+            "${{ github.ref_name }}"
+          } else {
+            "v0.1.0-build-${{ github.run_number }}"
+          }
+          $files = Get-ChildItem "desktop/release" -Filter "AgentX Setup *" |
+            Where-Object { ($_.Name -like '*.exe' -or $_.Name -like '*.exe.blockmap') -and $_.Name -notlike '*__uninstaller*' } |
+            ForEach-Object { $_.FullName }
+          if (-not $files) { throw "No installer files found to release." }
+
+          $exists = $true
+          try { gh release view $tag *> $null } catch { $exists = $false }
+          if ($exists) {
+            gh release upload $tag @files --clobber
+          } else {
+            gh release create $tag @files --title "AgentX $tag" --generate-notes
+          }

@@ -100,6 +100,11 @@ export interface AIStatusPayload {
   error: string | null;
 }
 
+export interface ProviderKeySummary {
+  configured: boolean;
+  masked_key: string;
+}
+
 export interface BackendTask {
   id: string;
   instruction: string;
@@ -206,6 +211,24 @@ export interface ScheduleRecord {
 
 export const backendClient = {
   health: () => apiRequest<BackendHealth>('/health'),
+
+  getApiKeys: () =>
+    apiRequest<{ keys: Record<string, ProviderKeySummary> }>('/api/v1/ai/keys'),
+
+  saveApiKey: (providerId: string, apiKey: string) =>
+    apiRequest<{ ok: boolean; provider_id: string; configured: boolean; masked_key: string }>(
+      '/api/v1/ai/keys',
+      {
+        method: 'POST',
+        body: JSON.stringify({ provider_id: providerId, api_key: apiKey }),
+      }
+    ),
+
+  clearApiKey: (providerId: string) =>
+    apiRequest<{ ok: boolean; provider_id: string; configured: boolean; masked_key: string }>(
+      `/api/v1/ai/keys/${encodeURIComponent(providerId)}`,
+      { method: 'DELETE' }
+    ),
 
   getAiStatus: (providerId?: string, model?: string, baseUrl?: string) => {
     const params = new URLSearchParams();

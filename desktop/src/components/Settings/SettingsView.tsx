@@ -1,7 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
   Cpu,
+  Eye,
+  EyeOff,
   Globe,
   KeyRound,
   RefreshCw,
@@ -10,6 +12,7 @@ import {
   Send,
   Shield,
   Sliders,
+  Trash2,
 } from 'lucide-react';
 import type {
   AIProviderId,
@@ -19,7 +22,11 @@ import type {
   UserPreferences,
 } from '@shared/types/agentx';
 import { DEFAULT_PREFERENCES } from '@/services/desktopBridge';
-import { AIStatusPayload, backendClient } from '@/services/backendClient';
+import {
+  AIStatusPayload,
+  ProviderKeySummary,
+  backendClient,
+} from '@/services/backendClient';
 import { TEAM } from '@/components/ui/xevrion-avatar-stack';
 
 interface SettingsViewProps {
@@ -59,9 +66,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [testPrompt, setTestPrompt] = useState('Reply with one short sentence confirming AgentX connection.');
   const [testOutput, setTestOutput] = useState<string | null>(null);
   const [testingPrompt, setTestingPrompt] = useState(false);
+  const [apiKeySummaries, setApiKeySummaries] = useState<Record<string, ProviderKeySummary>>({});
+  const [apiKeyInput, setApiKeyInput] = useState('');
+  const [showApiKey, setShowApiKey] = useState(false);
+  const [savingKey, setSavingKey] = useState(false);
+  const [keyFeedback, setKeyFeedback] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
+
+  useEffect(() => {
+    void backendClient
+      .getApiKeys()
+      .then((res) => setApiKeySummaries(res.keys))
+      .catch(() => {
+        // ignore in web preview when sidecar is offline
+      });
+  }, []);
 
   const handleProviderChange = (provider: AIProviderId) => {
     const preset = PROVIDER_DEFAULTS[provider];
+    setApiKeyInput('');
+    setKeyFeedback(null);
     setDraft((prev) => ({
       ...prev,
       aiProvider: provider,
@@ -134,6 +157,75 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setTestingPrompt(false);
     }
   };
+
+  const handleSaveApiKey = async () => {
+    const trimmed = apiKeyInput.trim();
+    if (!trimmed) return;
+    setSavingKey(true);
+    setKeyFeedback(null);
+    try {
+      const saved = await backendClient.saveApiKey(draft.aiProvider, trimmed);
+      setApiKeyInput('');
+      setShowApiKey(false);
+      setApiKeySummaries((prev) => ({
+        ...prev,
+        [saved.provider_id]: {
+          configured: saved.configured,
+          masked_key: saved.masked_key,
+        },
+      }));
+      setKeyFeedback({
+        tone: 'success',
+        text: `Saved locally (${saved.masked_key}). Checking model connection...`,
+      });
+      await handleCheckBackendAndAi();
+    } catch (err) {
+      setKeyFeedback({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Unable to save API key.',
+      });
+    } finally {
+      setSavingKey(false);
+    }
+  };
+
+  const handleClearApiKey = async () => {
+    setSavingKey(true);
+    setKeyFeedback(null);
+    try {
+      const cleared = await backendClient.clearApiKey(draft.aiProvider);
+      setApiKeyInput('');
+      setApiKeySummaries((prev) => ({
+        ...prev,
+        [cleared.provider_id]: {
+          configured: cleared.configured,
+          masked_key: cleared.masked_key,
+        },
+      }));
+      setKeyFeedback({
+        tone: 'success',
+        text: 'Removed saved API key for this provider.',
+      });
+      await handleCheckBackendAndAi();
+    } catch (err) {
+      setKeyFeedback({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Unable to remove API key.',
+      });
+    } finally {
+      setSavingKey(false);
+    }
+  };
+
+  const activeKeySummary = apiKeySummaries[draft.aiProvider];
+  const keyPlaceholder =
+    draft.aiProvider === 'nvidia-nim'
+      ? 'Paste NVIDIA NIM key (nvapi-...)'
+      : draft.aiProvider === 'gemini'
+        ? 'Paste Google Gemini API key (AIza...)'
+        : draft.aiProvider === 'groq'
+          ? 'Paste Groq API key (gsk_...)'
+          : 'Paste API key (optional for local Ollama)';
 
   return (
     <form className="workspace-container view-animate" onSubmit={handleSubmit}>
@@ -374,12 +466,108 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             />
           </div>
 
-          <div className="alert-banner">
-            <KeyRound size={15} strokeWidth={1.65} style={{ flexShrink: 0 }} />
-            <div>
-              API keys are never stored in React or Electron preferences. Set{' '}
-              <code>NVIDIA_API_KEY</code> in <code>backend/.env</code>.
+          <div className="form-field">
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <label className="form-label" htmlFor="provider-apikey-input">
+                Provider API Key
+              </label>
+              <span
+                style={{
+                  fontSize: 11,
+                  fontFamily: 'var(--font-mono)',
+                  color: activeKeySummary?.configured ? 'var(--text-main)' : 'var(--text-muted)',
+                }}
+              >
+                {activeKeySummary?.configured
+                  ? `Configured (${activeKeySummary.masked_key})`
+                  : draft.aiProvider === 'custom-openai'
+                    ? 'Optional for local Ollama'
+                    : 'Not configured'}
+              </span>
             </div>
+
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <div style={{ position: 'relative', flex: 1, display: 'flex', alignItems: 'center' }}>
+                <input
+                  id="provider-apikey-input"
+                  type={showApiKey ? 'text' : 'password'}
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="form-input"
+                  style={{ width: '100%', paddingRight: 34 }}
+                  value={apiKeyInput}
+                  placeholder={keyPlaceholder}
+                  onChange={(e) => setApiKeyInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleSaveApiKey();
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowApiKey((v) => !v)}
+                  title={showApiKey ? 'Hide key' : 'Show key'}
+                  aria-label={showApiKey ? 'Hide API key' : 'Show API key'}
+                  style={{
+                    position: 'absolute',
+                    right: 8,
+                    background: 'transparent',
+                    border: 'none',
+                    color: 'var(--text-muted)',
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    padding: 2,
+                  }}
+                >
+                  {showApiKey ? <EyeOff size={14} /> : <Eye size={14} />}
+                </button>
+              </div>
+
+              <button
+                type="button"
+                className="pill-btn"
+                style={{ height: 36 }}
+                disabled={savingKey || !apiKeyInput.trim()}
+                onClick={() => void handleSaveApiKey()}
+              >
+                <KeyRound size={12} strokeWidth={1.7} />
+                <span>{savingKey ? 'Saving...' : 'Save Key'}</span>
+              </button>
+
+              {activeKeySummary?.configured && (
+                <button
+                  type="button"
+                  className="pill-btn"
+                  style={{ height: 36 }}
+                  disabled={savingKey}
+                  onClick={() => void handleClearApiKey()}
+                  title="Remove saved API key"
+                  aria-label="Remove saved API key"
+                >
+                  <Trash2 size={12} strokeWidth={1.7} />
+                  <span>Clear</span>
+                </button>
+              )}
+            </div>
+
+            <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 4 }}>
+              Stored locally in <code>AGENTX_DATA_DIR/.env</code> on this PC — never saved in
+              browser storage, search history, or installer packages.
+            </div>
+
+            {keyFeedback && (
+              <div
+                style={{
+                  fontSize: 12,
+                  marginTop: 4,
+                  color: keyFeedback.tone === 'error' ? 'var(--color-error)' : 'var(--text-secondary)',
+                }}
+              >
+                {keyFeedback.text}
+              </div>
+            )}
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>

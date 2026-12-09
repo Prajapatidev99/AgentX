@@ -1,3 +1,4 @@
+import { app } from 'electron';
 import { ChildProcess, execFile, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -50,7 +51,12 @@ export class BackendSidecarManager {
   private resolveRepoRoot(): string {
     const packagedRoot =
       typeof process.resourcesPath === 'string' ? process.resourcesPath : '';
-    if (packagedRoot && fs.existsSync(path.join(packagedRoot, 'backend', 'api', 'main.py'))) {
+    const exeName = process.platform === 'win32' ? 'agentx-backend.exe' : 'agentx-backend';
+    if (
+      packagedRoot &&
+      (fs.existsSync(path.join(packagedRoot, 'backend', exeName)) ||
+        fs.existsSync(path.join(packagedRoot, 'backend', 'api', 'main.py')))
+    ) {
       return packagedRoot;
     }
 
@@ -64,27 +70,58 @@ export class BackendSidecarManager {
     return path.resolve(__dirname, '../../../../..');
   }
 
+  private resolveLaunchTarget(repoRoot: string): { command: string; args: string[]; cwd: string } | null {
+    const exeName = process.platform === 'win32' ? 'agentx-backend.exe' : 'agentx-backend';
+    const packagedBinary = path.join(repoRoot, 'backend', exeName);
+    if (fs.existsSync(packagedBinary)) {
+      return {
+        command: packagedBinary,
+        args: [],
+        cwd: path.dirname(packagedBinary),
+      };
+    }
+
+    const venvPython =
+      process.platform === 'win32'
+        ? path.join(repoRoot, 'backend', '.venv', 'Scripts', 'python.exe')
+        : path.join(repoRoot, 'backend', '.venv', 'bin', 'python');
+
+    if (fs.existsSync(venvPython)) {
+      return {
+        command: venvPython,
+        args: [
+          '-m',
+          'uvicorn',
+          'backend.api.main:app',
+          '--host',
+          this.host,
+          '--port',
+          String(this.port),
+        ],
+        cwd: repoRoot,
+      };
+    }
+
+    return null;
+  }
+
   public async start(): Promise<void> {
     if (this.process && (await this.checkHealth(800))) {
       return;
     }
 
     const repoRoot = this.resolveRepoRoot();
-    const venvPython =
-      process.platform === 'win32'
-        ? path.join(repoRoot, 'backend', '.venv', 'Scripts', 'python.exe')
-        : path.join(repoRoot, 'backend', '.venv', 'bin', 'python');
+    // Always allocate a fresh free port so we never collide with a stale uvicorn holding an old token
+    this.port = await findFreePort(this.host);
 
-    if (!fs.existsSync(venvPython)) {
-      this.lastError = `Python venv not found at ${venvPython}`;
+    const launch = this.resolveLaunchTarget(repoRoot);
+    if (!launch) {
+      this.lastError = `AgentX backend runtime not found under ${repoRoot}`;
       this.running = false;
       return;
     }
 
-    // Always allocate a fresh free port so we never collide with a stale uvicorn holding an old token
-    this.port = await findFreePort(this.host);
-
-    const env = {
+    const env: NodeJS.ProcessEnv = {
       ...process.env,
       AGENTX_HOST: this.host,
       AGENTX_PORT: String(this.port),
@@ -92,15 +129,15 @@ export class BackendSidecarManager {
       PYTHONUNBUFFERED: '1',
     };
 
-    this.process = spawn(
-      venvPython,
-      ['-m', 'uvicorn', 'backend.api.main:app', '--host', this.host, '--port', String(this.port)],
-      {
-        cwd: repoRoot,
-        env,
-        stdio: ['ignore', 'pipe', 'pipe'],
-      }
-    );
+    if (app?.isPackaged) {
+      env.AGENTX_DATA_DIR = path.join(app.getPath('userData'), 'backend-data');
+    }
+
+    this.process = spawn(launch.command, launch.args, {
+      cwd: launch.cwd,
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
 
     this.process.stderr?.on('data', (chunk: Buffer) => {
       const msg = chunk.toString('utf-8').trim();
@@ -112,7 +149,7 @@ export class BackendSidecarManager {
       this.process = null;
     });
 
-    for (let i = 0; i < 20; i += 1) {
+    for (let i = 0; i < 24; i += 1) {
       if (await this.checkHealth(600)) {
         this.running = true;
         this.lastError = null;

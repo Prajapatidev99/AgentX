@@ -7,7 +7,12 @@ from pydantic import BaseModel, Field
 
 from backend.ai.model_config import create_ai_provider
 from backend.ai.provider import AIProviderError
-from backend.config import get_settings
+from backend.config import (
+    clear_provider_api_key,
+    get_provider_key_summaries,
+    get_settings,
+    save_provider_api_key,
+)
 from backend.security.auth import verify_local_token
 
 router = APIRouter(
@@ -41,6 +46,37 @@ class AIVisionRequest(BaseModel):
     model: str | None = None
     base_url: str | None = None
     enable_thinking: bool = True
+
+
+class SaveAPIKeyRequest(BaseModel):
+    provider_id: str = Field(min_length=2, max_length=40)
+    api_key: str = Field(min_length=4, max_length=512)
+
+
+@router.get("/keys")
+async def list_api_keys() -> dict[str, object]:
+    """Return masked configuration status for each AI provider."""
+    return {"keys": get_provider_key_summaries()}
+
+
+@router.post("/keys")
+async def save_api_key(body: SaveAPIKeyRequest) -> dict[str, object]:
+    """Validate and save a provider API key to local backend user data storage."""
+    try:
+        saved = save_provider_api_key(body.provider_id, body.api_key)
+        return {"ok": True, **saved}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"code": "invalid_key", "message": str(exc)}) from exc
+
+
+@router.delete("/keys/{provider_id}")
+async def delete_api_key(provider_id: str) -> dict[str, object]:
+    """Remove a saved provider API key from local backend user data storage."""
+    try:
+        cleared = clear_provider_api_key(provider_id)
+        return {"ok": True, **cleared}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"code": "invalid_provider", "message": str(exc)}) from exc
 
 
 @router.get("/status")

@@ -17,6 +17,7 @@ from backend.tasks.task_manager import task_manager
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     await db.connect()
+    await db.fail_interrupted_tasks()
     schedule_runner.start()
     try:
         yield

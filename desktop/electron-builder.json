@@ -13,16 +13,10 @@
   ],
   "extraResources": [
     {
-      "from": "../backend",
+      "from": "../backend/dist/agentx-backend",
       "to": "backend",
       "filter": [
-        "**/*",
-        "!.env",
-        "!.env.*",
-        "!data/**",
-        "!.pytest_cache/**",
-        "!**/__pycache__/**",
-        "!tests/**"
+        "**/*"
       ]
     }
   ],
