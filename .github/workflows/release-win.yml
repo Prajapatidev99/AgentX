@@ -118,10 +118,10 @@ jobs:
             ForEach-Object { $_.FullName }
           if (-not $files) { throw "No installer files found to release." }
 
-          $exists = $true
-          try { gh release view $tag *> $null } catch { $exists = $false }
-          if ($exists) {
+          cmd /c "gh release view `"$tag`" >nul 2>nul"
+          if ($LASTEXITCODE -eq 0) {
             gh release upload $tag @files --clobber
           } else {
             gh release create $tag @files --title "AgentX $tag" --generate-notes
           }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
