@@ -29,6 +29,8 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   enableMemory: true,
   requireConfirmationForSensitiveActions: true,
   profileName: 'Dev',
+  profileAvatar:
+    'https://cdn.21st.dev/assets/mirror/21/21f93f62c6259f38aab8cbbb4dde803609ce3a2df8a02cfe0d216733dad96d5d.svg',
 };
 
 const LOCAL_PREFS_KEY = 'agentx.ui.preferences.v1';

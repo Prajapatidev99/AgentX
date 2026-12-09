@@ -27,6 +27,7 @@ import type {
 import { isElectronRuntime } from '@/services/desktopBridge';
 import { SUGGESTED_TASKS } from '@/services/samplePreviewData';
 import { AgentXLogoSvg, SpinnerSvg } from '@/components/Common/Icons';
+import { SearchProgressAnimation } from '@/components/Common/SearchProgressAnimation';
 
 interface BrowserWorkspaceProps {
   activeTab: BrowserTabState | null;
@@ -314,6 +315,17 @@ export const BrowserWorkspace: React.FC<BrowserWorkspaceProps> = ({
           </div>
         </section>
 
+        {isSimulating && (
+          <div style={{ width: '100%' }}>
+            <SearchProgressAnimation
+              compact
+              query={promptText.trim() || 'Live search'}
+              statusLabel="Searching websites and gathering results..."
+              progressPercent={48}
+            />
+          </div>
+        )}
+
         {/* Favorites & Start Bookmarks */}
         {favoriteBookmarks.length > 0 && (
           <section style={{ width: '100%' }} aria-label="Favorite Sites">
@@ -436,6 +448,17 @@ export const BrowserWorkspace: React.FC<BrowserWorkspaceProps> = ({
             ))}
           </div>
         </section>
+
+        {isSimulating && (
+          <div style={{ width: '100%' }}>
+            <SearchProgressAnimation
+              compact
+              query={promptText.trim() || 'Live search'}
+              statusLabel="Searching websites and gathering results..."
+              progressPercent={48}
+            />
+          </div>
+        )}
       </div>
     </div>
   );

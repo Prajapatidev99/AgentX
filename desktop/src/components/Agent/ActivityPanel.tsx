@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { motion } from 'motion/react';
 import {
   Activity,
   Camera,
@@ -18,6 +19,7 @@ import type {
 } from '@shared/types/agentx';
 import { backendClient } from '@/services/backendClient';
 import { SpinnerSvg } from '@/components/Common/Icons';
+import { SearchProgressAnimation } from '@/components/Common/SearchProgressAnimation';
 
 interface ActivityPanelProps {
   activity: AgentActivityState;
@@ -116,7 +118,14 @@ export const ActivityPanel: React.FC<ActivityPanelProps> = ({
   };
 
   return (
-    <aside className="activity-panel" aria-label="AI Assistant and Activity Panel">
+    <motion.aside
+      initial={{ width: 0, opacity: 0, x: 24 }}
+      animate={{ width: 336, opacity: 1, x: 0 }}
+      exit={{ width: 0, opacity: 0, x: 24 }}
+      transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}
+      className="activity-panel"
+      aria-label="AI Assistant and Activity Panel"
+    >
       <div className="activity-header">
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <Activity size={14} strokeWidth={1.7} />
@@ -285,34 +294,80 @@ export const ActivityPanel: React.FC<ActivityPanelProps> = ({
           </div>
         )}
 
-        <div className="activity-section">
-          <div className="activity-section-label">Current Task</div>
-          <div style={{ fontSize: 12.5, fontWeight: 500, lineHeight: 1.45 }}>
-            {activity.taskTitle}
-          </div>
-          <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
-            {activity.statusLabel}
-          </div>
-
-          <div className="progress-track" aria-label="Task progress">
-            <div
-              className={`progress-fill ${activity.isRunning ? 'running' : ''}`}
-              style={{ width: `${activity.progressPercent}%` }}
-            />
-          </div>
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              fontSize: 11,
-              color: 'var(--text-muted)',
-              fontFamily: 'var(--font-mono)',
-            }}
+        {activity.isRunning ? (
+          <SearchProgressAnimation
+            compact
+            query={activity.taskTitle}
+            statusLabel={activity.statusLabel}
+            progressPercent={activity.progressPercent}
+            websitesVisited={activity.websitesVisited}
+          />
+        ) : activity.taskId === null ? (
+          <motion.div
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.25, delay: 0.08 }}
+            className="activity-section"
           >
-            <span>Progress</span>
-            <span>{activity.progressPercent}%</span>
+            <div className="flex items-center gap-3">
+              <div className="relative flex h-9 w-9 shrink-0 items-center justify-center">
+                <motion.span
+                  animate={{ scale: [1, 1.35, 1], opacity: [0.35, 0.06, 0.35] }}
+                  transition={{ duration: 2.4, repeat: Infinity, ease: 'easeInOut' }}
+                  className="absolute inset-0 rounded-full"
+                  style={{ background: 'var(--primary)' }}
+                />
+                <span
+                  className="relative flex h-8 w-8 items-center justify-center rounded-full"
+                  style={{
+                    background: 'var(--bg-input)',
+                    border: '1px solid var(--border-strong)',
+                    color: 'var(--text-main)',
+                  }}
+                >
+                  <Sparkles size={14} strokeWidth={1.7} />
+                </span>
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs font-semibold" style={{ color: 'var(--text-main)' }}>
+                  AI Assistant Ready
+                </div>
+                <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                  Search from the bar or open any webpage to inspect prices &amp; screenshots.
+                </div>
+              </div>
+            </div>
+          </motion.div>
+        ) : (
+          <div className="activity-section">
+            <div className="activity-section-label">Current Task</div>
+            <div style={{ fontSize: 12.5, fontWeight: 500, lineHeight: 1.45 }}>
+              {activity.taskTitle}
+            </div>
+            <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+              {activity.statusLabel}
+            </div>
+
+            <div className="progress-track" aria-label="Task progress">
+              <div
+                className={`progress-fill ${activity.isRunning ? 'running' : ''}`}
+                style={{ width: `${activity.progressPercent}%` }}
+              />
+            </div>
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                fontSize: 11,
+                color: 'var(--text-muted)',
+                fontFamily: 'var(--font-mono)',
+              }}
+            >
+              <span>Progress</span>
+              <span>{activity.progressPercent}%</span>
+            </div>
           </div>
-        </div>
+        )}
 
         <div className="activity-section">
           <div className="activity-section-label">Browser Adapter</div>
@@ -461,6 +516,6 @@ export const ActivityPanel: React.FC<ActivityPanelProps> = ({
           <span>Stop Task</span>
         </button>
       </div>
-    </aside>
+    </motion.aside>
   );
 };

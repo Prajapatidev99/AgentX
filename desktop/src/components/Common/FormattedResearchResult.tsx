@@ -9,17 +9,21 @@ import {
   Globe,
   ListChecks,
   MessageSquare,
+  Play,
   Send,
+  ShieldAlert,
   ShoppingBag,
   Sparkles,
   Table2,
   X,
 } from 'lucide-react';
 import { backendClient, type BackendTask } from '@/services/backendClient';
+import { SearchProgressAnimation } from '@/components/Common/SearchProgressAnimation';
 
 interface FormattedResearchResultProps {
   task: BackendTask;
   onOpenUrlInBrowser: (url: string) => void;
+  onResumeTask?: (taskId: string) => void;
   onExportReport: (
     task: BackendTask,
     format: 'pdf' | 'xlsx' | 'csv' | 'json' | 'markdown'
@@ -81,6 +85,7 @@ function cleanDisplaySummary(rawSummary: string, productsCount: number, sourcesC
 export const FormattedResearchResult: React.FC<FormattedResearchResultProps> = ({
   task,
   onOpenUrlInBrowser,
+  onResumeTask,
   onExportReport,
 }) => {
   const [filterText, setFilterText] = useState('');
@@ -101,6 +106,69 @@ export const FormattedResearchResult: React.FC<FormattedResearchResultProps> = (
     task.status === 'Pending' || task.status === 'Planning' || task.status === 'Running';
 
   if (!result) {
+    if (task.requires_user_action || task.status === 'Waiting for User') {
+      const targetSite = task.visited_urls[0];
+      return (
+        <div
+          className="flex flex-col gap-3 rounded-xl p-4"
+          style={{
+            background: 'var(--color-warning-soft)',
+            border: '1px solid rgba(245, 158, 11, 0.35)',
+          }}
+        >
+          <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: 'var(--text-main)' }}>
+            <ShieldAlert size={15} style={{ color: 'var(--color-warning)' }} />
+            <span>Verification Required on Website</span>
+          </div>
+          <p className="m-0 text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+            {task.user_action_reason ||
+              task.error_message ||
+              'This website requested manual sign-in or human verification. Complete it directly in the Browser tab, then click Resume.'}
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            {targetSite && (
+              <button
+                type="button"
+                className="pill-btn"
+                onClick={() => onOpenUrlInBrowser(targetSite)}
+              >
+                <ExternalLink size={11} />
+                <span>Open {getHostname(targetSite)} in Browser</span>
+              </button>
+            )}
+            {onResumeTask && (
+              <button
+                type="button"
+                className="primary-btn"
+                style={{ height: 30, fontSize: 11.5 }}
+                onClick={() => onResumeTask(task.id)}
+              >
+                <Play size={11} />
+                <span>Resume Search</span>
+              </button>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    if (isInProgress) {
+      return (
+        <SearchProgressAnimation
+          query={task.instruction}
+          statusLabel={
+            task.status === 'Planning'
+              ? 'Creating structured search plan...'
+              : task.visited_urls.length > 0
+                ? `Scanning ${task.visited_urls.length} website(s)...`
+                : 'Searching live websites...'
+          }
+          progressPercent={task.status === 'Planning' ? 25 : task.visited_urls.length > 0 ? 70 : 45}
+          websitesVisited={task.visited_urls}
+        />
+      );
+    }
+
     return (
       <div
         className="flex flex-col gap-3 rounded-xl p-4"
@@ -116,16 +184,12 @@ export const FormattedResearchResult: React.FC<FormattedResearchResultProps> = (
             <Sparkles size={15} style={{ color: 'var(--text-secondary)' }} />
           )}
           <span>
-            {task.error_message
-              ? 'Unable to complete search'
-              : isInProgress
-                ? `Searching live websites (${task.status})...`
-                : `Status: ${task.status}`}
+            {task.error_message ? 'Unable to complete search' : `Status: ${task.status}`}
           </span>
         </div>
         <p className="m-0 text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
           {task.error_message ||
-            'Gathering live website results and comparisons. Formatted answers and site links will appear automatically once ready.'}
+            'Select another search or run a new query above to view formatted answers and site links.'}
         </p>
         {task.visited_urls.length > 0 && (
           <div className="flex flex-wrap gap-1.5 pt-1">

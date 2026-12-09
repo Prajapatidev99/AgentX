@@ -38,20 +38,31 @@ class ErrorRecoveryManager:
             )
 
         msg = str(exc)
-        lowered = msg.lower()
-        if any(k in lowered for k in ("captcha", "2fa", "login", "authentication")):
+        # Strip noisy Playwright multi-line Call log details for end-user readability
+        clean_msg = msg.split("Call log:")[0].strip()
+        lowered = clean_msg.lower()
+        if any(k in lowered for k in ("captcha", "2fa", "login", "authentication", "human verification")):
             return RecoveryDecision(
                 recoverable=False,
                 requires_user_action=True,
-                user_reason=msg,
-                message=msg,
+                user_reason=clean_msg,
+                message=clean_msg,
+            )
+
+        if "err_http2_protocol_error" in lowered or "err_connection" in lowered or "http 403" in lowered:
+            friendly = "Website blocked automated access or closed connection. Open the website directly in the Browser tab."
+            return RecoveryDecision(
+                recoverable=False,
+                requires_user_action=False,
+                user_reason=None,
+                message=friendly,
             )
 
         return RecoveryDecision(
             recoverable=False,
             requires_user_action=False,
             user_reason=None,
-            message=msg,
+            message=clean_msg or msg,
         )
 
 

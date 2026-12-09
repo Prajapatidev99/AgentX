@@ -36,6 +36,7 @@ import type {
 } from '@shared/types/agentx';
 import { browserBridge } from '@/services/desktopBridge';
 import { FormattedResearchResult } from '@/components/Common/FormattedResearchResult';
+import { SearchProgressAnimation } from '@/components/Common/SearchProgressAnimation';
 import { AvatarStack, TEAM } from '@/components/ui/xevrion-avatar-stack';
 import {
   AutomationTemplate,
@@ -784,61 +785,128 @@ export const PhasedModuleView: React.FC<PhasedModuleViewProps> = ({
           </div>
         </form>
 
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[290px_minmax(0,1fr)]">
-          <div className="panel-card">
-            <div className="panel-header">
-              <h2 className="panel-title">Recent Searches</h2>
+        {/* Full-Width Web Result Display (matching Dashboard layout) */}
+        <section className="panel-card" aria-label="Full Search Output">
+          <div className="panel-header">
+            <div className="panel-title-wrap">
+              <Sparkles size={15} strokeWidth={1.65} />
+              <h2 className="panel-title">
+                {selectedTask ? selectedTask.instruction : 'Web Answer & Websites'}
+              </h2>
             </div>
-            <div className="list-stack">
-              {backendTasks.length === 0 ? (
-                <div className="alert-banner">No searches yet. Enter a query above.</div>
-              ) : (
-                backendTasks.map((t) => (
+            {selectedTask && (
+              <span
+                className={`status-badge ${
+                  selectedTask.status === 'Completed'
+                    ? 'completed'
+                    : selectedTask.status === 'Failed'
+                      ? 'failed'
+                      : 'running'
+                }`}
+              >
+                {selectedTask.status}
+              </span>
+            )}
+          </div>
+
+          {researchBusy && (!selectedTask || selectedTask.status !== 'Completed') ? (
+            <SearchProgressAnimation
+              query={researchPrompt.trim() || selectedTask?.instruction || 'Live search'}
+              statusLabel="Searching live websites..."
+              progressPercent={30}
+              websitesVisited={selectedTask?.visited_urls ?? []}
+            />
+          ) : !selectedTask ? (
+            <div className="alert-banner">
+              Enter a search above to view live websites, prices, and formatted comparisons here.
+            </div>
+          ) : (
+            <FormattedResearchResult
+              task={selectedTask}
+              onOpenUrlInBrowser={onOpenUrlInBrowser}
+              onResumeTask={(id) => void backendClient.resumeTask(id).then(() => loadSectionData())}
+              onExportReport={(task, fmt) => void handleExportTaskReport(task, fmt)}
+            />
+          )}
+        </section>
+
+        {/* Recent Searches */}
+        <section className="panel-card" aria-label="Recent Searches">
+          <div className="panel-header">
+            <div className="panel-title-wrap">
+              <Clock size={15} strokeWidth={1.65} />
+              <h2 className="panel-title">Recent Searches ({backendTasks.length})</h2>
+            </div>
+          </div>
+          {backendTasks.length === 0 ? (
+            <div className="alert-banner">No searches yet. Enter a query above.</div>
+          ) : (
+            <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+              {backendTasks.map((t) => {
+                const isSelected = selectedTask?.id === t.id;
+                return (
                   <div
                     key={t.id}
-                    className="task-row"
+                    role="button"
+                    tabIndex={0}
+                    className="task-row text-left transition-colors"
                     style={{
                       cursor: 'pointer',
-                      borderColor: selectedTask?.id === t.id ? 'var(--border-strong)' : undefined,
+                      borderColor: isSelected ? 'var(--border-strong)' : undefined,
+                      background: isSelected ? 'var(--bg-card-elevated)' : undefined,
                     }}
                     onClick={() => {
                       setSelectedTask(t);
                       onFocusedTaskChange?.(t.id);
                     }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSelectedTask(t);
+                        onFocusedTaskChange?.(t.id);
+                      }
+                    }}
                   >
                     <div className="task-row-top">
                       <span className="task-instruction">{t.instruction}</span>
-                      <span className="status-badge">{t.status}</span>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <span className="status-badge">{t.status}</span>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          style={{ width: 22, height: 22 }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void backendClient.deleteTask(t.id).then(() => {
+                              setBackendTasks((prev) => prev.filter((item) => item.id !== t.id));
+                              if (selectedTask?.id === t.id) {
+                                setSelectedTask(null);
+                              }
+                              if (focusedTaskId === t.id) {
+                                onFocusedTaskChange?.(null);
+                              }
+                            });
+                          }}
+                          title="Delete search"
+                          aria-label={`Delete search ${t.instruction}`}
+                        >
+                          <Trash2 size={11} />
+                        </button>
+                      </div>
                     </div>
                     <div className="task-meta">
                       <span>{t.visited_urls.length} websites</span>
-                      <span>{new Date(t.created_at).toLocaleTimeString()}</span>
+                      <span>{t.result?.products?.length ?? 0} matches</span>
+                      <span style={{ marginLeft: 'auto' }}>
+                        {new Date(t.created_at).toLocaleTimeString()}
+                      </span>
                     </div>
                   </div>
-                ))
-              )}
+                );
+              })}
             </div>
-          </div>
-
-          <div className="panel-card">
-            <div className="panel-header">
-              <h2 className="panel-title">Web Answer &amp; Websites</h2>
-              {selectedTask && (
-                <span className="status-badge">{selectedTask.status}</span>
-              )}
-            </div>
-
-            {!selectedTask ? (
-              <div className="alert-banner">Select a search on the left to view websites and comparisons.</div>
-            ) : (
-              <FormattedResearchResult
-                task={selectedTask}
-                onOpenUrlInBrowser={onOpenUrlInBrowser}
-                onExportReport={(task, fmt) => void handleExportTaskReport(task, fmt)}
-              />
-            )}
-          </div>
-        </div>
+          )}
+        </section>
       </div>
     );
   }
@@ -1202,9 +1270,53 @@ export const PhasedModuleView: React.FC<PhasedModuleViewProps> = ({
               <div key={s.id} className="task-row">
                 <div className="task-row-top">
                   <span className="task-instruction">{s.name}</span>
-                  <span className="status-badge">Every {s.interval_minutes}m</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className={`status-badge ${s.enabled ? 'completed' : ''}`}>
+                      Every {s.interval_minutes}m • {s.enabled ? 'Active' : 'Paused'}
+                    </span>
+                    <button
+                      type="button"
+                      className="pill-btn"
+                      style={{ height: 24, fontSize: 11 }}
+                      onClick={() =>
+                        void backendClient.runScheduleNow(s.id).then((res) => {
+                          onFocusedTaskChange?.(res.task.id);
+                          setStatusMessage(`Triggered scheduled run: ${s.name}`);
+                          onNavigate('ai-research');
+                        })
+                      }
+                    >
+                      <Play size={10} />
+                      <span>Run</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="pill-btn"
+                      style={{ height: 24, fontSize: 11 }}
+                      onClick={() => void backendClient.toggleSchedule(s.id).then(loadSectionData)}
+                    >
+                      {s.enabled ? <Pause size={10} /> : <Play size={10} />}
+                      <span>{s.enabled ? 'Pause' : 'Resume'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      style={{ width: 24, height: 24 }}
+                      onClick={() => void backendClient.deleteSchedule(s.id).then(loadSectionData)}
+                      title="Delete schedule"
+                    >
+                      <Trash2 size={11} />
+                    </button>
+                  </div>
                 </div>
-                <div className="task-meta">{s.instruction}</div>
+                <div className="task-meta">
+                  <span>{s.instruction}</span>
+                  {s.next_run_at && (
+                    <span style={{ marginLeft: 'auto' }}>
+                      Next: {new Date(s.next_run_at).toLocaleTimeString()}
+                    </span>
+                  )}
+                </div>
               </div>
             ))}
           </div>

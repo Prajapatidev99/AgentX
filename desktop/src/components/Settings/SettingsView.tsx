@@ -20,6 +20,7 @@ import type {
 } from '@shared/types/agentx';
 import { DEFAULT_PREFERENCES } from '@/services/desktopBridge';
 import { AIStatusPayload, backendClient } from '@/services/backendClient';
+import { TEAM } from '@/components/ui/xevrion-avatar-stack';
 
 interface SettingsViewProps {
   preferences: UserPreferences;
@@ -191,6 +192,57 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               maxLength={60}
               onChange={(e) => setDraft({ ...draft, profileName: e.target.value })}
             />
+          </div>
+
+          <div className="form-field">
+            <span className="form-label">Select Avatar</span>
+            <div className="flex flex-wrap items-center gap-2.5 pt-1" role="radiogroup" aria-label="Select Profile Avatar">
+              {TEAM.filter((member) => member.avatar).map((member) => {
+                const isSelected = draft.profileAvatar === member.avatar;
+                return (
+                  <button
+                    key={member.name}
+                    type="button"
+                    role="radio"
+                    aria-checked={isSelected}
+                    title={`Select avatar (${member.name})`}
+                    onClick={() => setDraft({ ...draft, profileAvatar: member.avatar })}
+                    className="relative h-10 w-10 rounded-full p-0.5 transition-transform hover:scale-105"
+                    style={{
+                      border: `2px solid ${isSelected ? 'var(--primary)' : 'var(--border-subtle)'}`,
+                      background: 'oklch(0.97 0 0)',
+                    }}
+                  >
+                    <img
+                      src={member.avatar}
+                      alt={member.name}
+                      className="size-full rounded-full object-cover"
+                    />
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                role="radio"
+                aria-checked={draft.profileAvatar === ''}
+                title="Use name initials"
+                onClick={() => setDraft({ ...draft, profileAvatar: '' })}
+                className="flex h-10 w-10 items-center justify-center rounded-full text-xs font-semibold transition-transform hover:scale-105"
+                style={{
+                  border: `2px solid ${draft.profileAvatar === '' ? 'var(--primary)' : 'var(--border-subtle)'}`,
+                  background: 'var(--bg-muted)',
+                  color: 'var(--text-main)',
+                }}
+              >
+                {(draft.profileName || 'AX')
+                  .split(' ')
+                  .filter(Boolean)
+                  .slice(0, 2)
+                  .map((p) => p[0]?.toUpperCase() ?? '')
+                  .join('') || 'AX'}
+              </button>
+            </div>
           </div>
         </section>
 

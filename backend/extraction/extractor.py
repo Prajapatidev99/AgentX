@@ -230,8 +230,9 @@ class DataExtractor:
                 injection_warnings=detect_prompt_injection_signals(text),
             )
         except Exception as exc:
+            clean_err = str(exc).split("Call log:")[0].strip()
             return ExtractedPageData(
-                url=url, title="", method=f"playwright-{engine}", error=str(exc)
+                url=url, title="", method=f"playwright-{engine}", error=clean_err
             )
         finally:
             if session is not None:

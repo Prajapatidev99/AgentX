@@ -292,3 +292,108 @@ def test_browser_upgrade_heuristics_respect_captcha() -> None:
         products=[],
     )
     assert _needs_browser_upgrade(gated_page.url, gated_page) is False
+
+
+def test_schedule_runner_triggers_due_schedule(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from datetime import datetime, timedelta, timezone
+    from backend.tasks.scheduler import schedule_runner
+    from backend.tasks.task_manager import task_manager
+
+    monkeypatch.setenv("AGENTX_API_TOKEN", "test-secret-token")
+    monkeypatch.setenv("AGENTX_DB_PATH", str(tmp_path / "sched.db"))
+    db.db_path = tmp_path / "sched.db"
+
+    started_instructions: list[str] = []
+
+    async def fake_start_task(instruction: str, **_kwargs):
+        started_instructions.append(instruction)
+        return {"id": "task-sched-run-1", "instruction": instruction, "status": "Pending"}
+
+    monkeypatch.setattr(task_manager, "start_task", fake_start_task)
+
+    async def _run() -> None:
+        await db.connect()
+        try:
+            past = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
+            now_iso = datetime.now(timezone.utc).isoformat()
+            await db.conn.execute(
+                "INSERT INTO schedules (id, automation_id, name, instruction, interval_minutes, enabled, next_run_at, created_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?)",
+                ("sched-due-1", None, "Price check", "Check laptop prices", 60, past, now_iso),
+            )
+            await db.conn.commit()
+            triggered = await schedule_runner.run_due_schedules()
+            assert triggered == ["task-sched-run-1"]
+            assert started_instructions == ["Check laptop prices"]
+            # Second immediate pass must not re-trigger before next_run_at
+            assert await schedule_runner.run_due_schedules() == []
+        finally:
+            await db.close()
+
+    import asyncio
+
+    asyncio.run(_run())
+
+
+def test_error_recovery_and_search_snippet_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from backend.agent.error_recovery import error_recovery
+    from backend.search.search_manager import SearchResultItem, search_manager
+    from backend.tasks.task_manager import task_manager
+    from backend.agent.planner import TaskPlan, planner
+    from backend.ai.provider import AIProviderError
+    import asyncio
+
+    decision = error_recovery.classify(
+        RuntimeError(
+            "Page.goto: net::ERR_HTTP2_PROTOCOL_ERROR at https://www.makemytrip.com/bus\nCall log:\n  - navigating"
+        )
+    )
+    assert "Call log:" not in decision.message
+    assert "Browser tab" in decision.message
+
+    monkeypatch.setenv("AGENTX_DB_PATH", str(tmp_path / "fallback.db"))
+    db.db_path = tmp_path / "fallback.db"
+
+    async def fake_plan(instruction: str, **_kwargs):
+        return TaskPlan(objective=instruction, search_queries=["surat ahmedabad bus"], used_ai=False)
+
+    async def fake_search(query: str, max_results: int = 8, engine: str = "chromium"):
+        return [
+            SearchResultItem(
+                title="MakeMyTrip Surat to Ahmedabad Bus",
+                url="https://www.makemytrip.com/bus-tickets/surat-ahmedabad",
+                snippet="AC sleeper & GSRTC buses departing hourly.",
+            )
+        ]
+
+    async def fake_extract(url: str, **_kwargs):
+        return ExtractedPageData(
+            url=url,
+            title="",
+            method="playwright-chromium",
+            error="Page.goto: net::ERR_HTTP2_PROTOCOL_ERROR at " + url,
+        )
+
+    async def fake_synth(*_args, **_kwargs):
+        raise AIProviderError("skip", code="missing_api_key")
+
+    monkeypatch.setattr(planner, "create_plan", fake_plan)
+    monkeypatch.setattr(search_manager, "search_web", fake_search)
+    monkeypatch.setattr("backend.tasks.task_manager.extractor.extract_url", fake_extract)
+    monkeypatch.setattr(planner, "synthesize_findings", fake_synth)
+
+    async def _run() -> None:
+        await db.connect()
+        try:
+            rec = await task_manager.start_task("book bus surat to ahmedabad", save_to_memory=False)
+            await task_manager._running_jobs[rec["id"]]
+            saved = await db.get_task(rec["id"])
+            assert saved is not None
+            assert saved["status"] == "Completed"
+            assert saved["result"]["products"][0]["name"] == "MakeMyTrip Surat to Ahmedabad Bus"
+            assert "Visit Website" in saved["result"]["summary"]
+        finally:
+            await db.close()
+
+    asyncio.run(_run())

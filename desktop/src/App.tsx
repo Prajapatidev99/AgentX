@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { AnimatePresence } from 'motion/react';
 import type {
   AgentActivityState,
   AppRuntimeInfo,
@@ -37,10 +38,19 @@ import {
 import { Sidebar } from '@/components/Sidebar/Sidebar';
 import { BrowserBar } from '@/components/Browser/BrowserBar';
 import { BrowserWorkspace } from '@/components/Browser/BrowserWorkspace';
-import { DashboardView } from '@/components/Dashboard/DashboardView';
-import { ActivityPanel } from '@/components/Agent/ActivityPanel';
-import { SettingsView } from '@/components/Settings/SettingsView';
-import { PhasedModuleView } from '@/components/Common/PhasedModuleView';
+
+const DashboardView = lazy(() =>
+  import('@/components/Dashboard/DashboardView').then((m) => ({ default: m.DashboardView }))
+);
+const ActivityPanel = lazy(() =>
+  import('@/components/Agent/ActivityPanel').then((m) => ({ default: m.ActivityPanel }))
+);
+const SettingsView = lazy(() =>
+  import('@/components/Settings/SettingsView').then((m) => ({ default: m.SettingsView }))
+);
+const PhasedModuleView = lazy(() =>
+  import('@/components/Common/PhasedModuleView').then((m) => ({ default: m.PhasedModuleView }))
+);
 
 export const App: React.FC = () => {
   const [activeSection, setActiveSection] = useState<NavSectionId>('browser-workspace');
@@ -70,7 +80,7 @@ export const App: React.FC = () => {
   const [omniboxDropdownOpen, setOmniboxDropdownOpen] = useState(false);
 
   // Agent & Task Preview State
-  const [showActivityPanel, setShowActivityPanel] = useState(true);
+  const [showActivityPanel, setShowActivityPanel] = useState(false);
   const [promptText, setPromptText] = useState('');
   const [selectedEngine, setSelectedEngine] = useState<BrowserEngine>('chromium');
   const [attachments, setAttachments] = useState<AttachmentItem[]>([]);
@@ -508,7 +518,6 @@ export const App: React.FC = () => {
     };
 
     setTasks((prev) => [newTask, ...prev]);
-    setShowActivityPanel(true);
 
     if (!hasElectron) {
       setActivity({
@@ -791,6 +800,20 @@ export const App: React.FC = () => {
     setTasks((prev) => prev.filter((item) => item.id !== taskId));
   };
 
+  const handleDeleteBackendTask = (taskId: string) => {
+    void backendClient.deleteTask(taskId).then(() => {
+      setBackendTasks((prev) => prev.filter((item) => item.id !== taskId));
+      setFocusedBackendTaskId((prev) => (prev === taskId ? null : prev));
+    });
+  };
+
+  const handleResumeBackendTask = (taskId: string) => {
+    void backendClient.resumeTask(taskId).then(async () => {
+      const { task } = await backendClient.getTask(taskId);
+      setBackendTasks((prev) => prev.map((item) => (item.id === taskId ? task : item)));
+    });
+  };
+
   const shellClasses = [
     'app-shell',
     preferences.sidebarCollapsed ? 'sidebar-collapsed' : '',
@@ -865,63 +888,78 @@ export const App: React.FC = () => {
           />
         ) : (
           <div className="workspace-scroll" key={activeSection}>
-            {activeSection === 'dashboard' && (
-              <DashboardView
-                promptText={promptText}
-                onPromptChange={setPromptText}
-                selectedEngine={selectedEngine}
-                onSelectEngine={setSelectedEngine}
-                attachments={attachments}
-                onPickAttachments={handlePickAttachments}
-                onAddFallbackAttachments={handleAddFallbackAttachments}
-                onRemoveAttachment={handleRemoveAttachment}
-                onSubmitTask={handleRunPreviewTask}
-                isSimulating={activity.isRunning}
-                activity={activity}
-                backendTasks={backendTasks}
-                focusedBackendTaskId={focusedBackendTaskId}
-                onSelectBackendTask={setFocusedBackendTaskId}
-                onOpenUrlInBrowser={handleOpenUrlInNewTab}
-                preferences={preferences}
-                promptInputRef={promptInputRef}
-              />
-            )}
+            <Suspense
+              fallback={
+                <div className="workspace-container">
+                  <div className="alert-banner">Loading workspace...</div>
+                </div>
+              }
+            >
+              {activeSection === 'dashboard' && (
+                <DashboardView
+                  promptText={promptText}
+                  onPromptChange={setPromptText}
+                  selectedEngine={selectedEngine}
+                  onSelectEngine={setSelectedEngine}
+                  attachments={attachments}
+                  onPickAttachments={handlePickAttachments}
+                  onAddFallbackAttachments={handleAddFallbackAttachments}
+                  onRemoveAttachment={handleRemoveAttachment}
+                  onSubmitTask={handleRunPreviewTask}
+                  isSimulating={activity.isRunning}
+                  activity={activity}
+                  backendTasks={backendTasks}
+                  focusedBackendTaskId={focusedBackendTaskId}
+                  onSelectBackendTask={setFocusedBackendTaskId}
+                  onDeleteBackendTask={handleDeleteBackendTask}
+                  onResumeBackendTask={handleResumeBackendTask}
+                  onOpenUrlInBrowser={handleOpenUrlInNewTab}
+                  preferences={preferences}
+                  promptInputRef={promptInputRef}
+                />
+              )}
 
-            {activeSection === 'settings' && (
-              <SettingsView preferences={preferences} onSavePreferences={updatePreferences} />
-            )}
+              {activeSection === 'settings' && (
+                <SettingsView preferences={preferences} onSavePreferences={updatePreferences} />
+              )}
 
-            {activeSection !== 'dashboard' && activeSection !== 'settings' && (
-              <PhasedModuleView
-                section={activeSection}
-                preferences={preferences}
-                tasks={tasks}
-                bookmarks={bookmarks}
-                focusedTaskId={focusedBackendTaskId}
-                onFocusedTaskChange={setFocusedBackendTaskId}
-                onRefreshBrowserStores={refreshBrowserStores}
-                onInspectTask={handleInspectTask}
-                onDeleteTask={handleDeleteTask}
-                onOpenUrlInBrowser={handleOpenUrlInNewTab}
-                onNavigate={setActiveSection}
-              />
-            )}
+              {activeSection !== 'dashboard' && activeSection !== 'settings' && (
+                <PhasedModuleView
+                  section={activeSection}
+                  preferences={preferences}
+                  tasks={tasks}
+                  bookmarks={bookmarks}
+                  focusedTaskId={focusedBackendTaskId}
+                  onFocusedTaskChange={setFocusedBackendTaskId}
+                  onRefreshBrowserStores={refreshBrowserStores}
+                  onInspectTask={handleInspectTask}
+                  onDeleteTask={handleDeleteTask}
+                  onOpenUrlInBrowser={handleOpenUrlInNewTab}
+                  onNavigate={setActiveSection}
+                />
+              )}
+            </Suspense>
           </div>
         )}
       </main>
 
-      {showActivityPanel && (
-        <ActivityPanel
-          activity={activity}
-          activeTab={activeTab}
-          preferences={preferences}
-          onInspectActivePage={browserBridge.inspectActivePage}
-          onCaptureActiveScreenshot={browserBridge.captureActiveScreenshot}
-          onOpenUrlInBrowser={handleOpenUrlInNewTab}
-          onOpenFullReport={() => setActiveSection('ai-research')}
-          onStopTask={handleStopTask}
-        />
-      )}
+      <AnimatePresence initial={false}>
+        {showActivityPanel && (
+          <Suspense fallback={null}>
+            <ActivityPanel
+              key="ai-activity-panel"
+              activity={activity}
+              activeTab={activeTab}
+              preferences={preferences}
+              onInspectActivePage={browserBridge.inspectActivePage}
+              onCaptureActiveScreenshot={browserBridge.captureActiveScreenshot}
+              onOpenUrlInBrowser={handleOpenUrlInNewTab}
+              onOpenFullReport={() => setActiveSection('ai-research')}
+              onStopTask={handleStopTask}
+            />
+          </Suspense>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

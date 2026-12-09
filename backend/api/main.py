@@ -10,15 +10,18 @@ from backend.api.routes import ai, browsers, health, research, tasks
 from backend.browsers.manager import browser_manager
 from backend.config import get_settings
 from backend.database.connection import db
+from backend.tasks.scheduler import schedule_runner
 from backend.tasks.task_manager import task_manager
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     await db.connect()
+    schedule_runner.start()
     try:
         yield
     finally:
+        await schedule_runner.stop()
         await browser_manager.close_all()
         await db.close()
 

@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import type { NavSectionId, UserPreferences } from '@shared/types/agentx';
 import { AgentXLogoSvg } from '@/components/Common/Icons';
-import { AvatarStack, TEAM } from '@/components/ui/xevrion-avatar-stack';
+import { TEAM } from '@/components/ui/xevrion-avatar-stack';
 import { cn } from '@/lib/utils';
 
 interface SidebarProps {
@@ -60,7 +60,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     preferences.profileName && preferences.profileName !== 'Local Researcher'
       ? preferences.profileName
       : 'Dev';
-  const primaryAvatar = TEAM[0]?.avatar;
+  const selectedAvatar =
+    preferences.profileAvatar === undefined ? TEAM[0]?.avatar : preferences.profileAvatar || undefined;
   const initials =
     displayName
       .split(' ')
@@ -183,7 +184,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </nav>
       </div>
 
-      {/* Footer: Clean User Profile + Provided Avatar Stack */}
+      {/* Footer: Single Selected User Avatar + Profile Name */}
       <div className={cn('sidebar-bottom', collapsed && 'is-collapsed')}>
         {collapsed ? (
           <div className="flex flex-col items-center gap-2">
@@ -191,13 +192,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
               type="button"
               className="profile-avatar-btn"
               onClick={() => onSelectSection('settings')}
-              title={`${displayName} • Open Settings`}
+              title={`${displayName} • Change Avatar & Settings`}
               aria-label="Open Settings"
             >
               <div className="profile-avatar overflow-hidden">
-                {primaryAvatar ? (
+                {selectedAvatar ? (
                   <img
-                    src={primaryAvatar}
+                    src={selectedAvatar}
                     alt={displayName}
                     className="size-full rounded-full bg-[oklch(0.97_0_0)] object-cover"
                   />
@@ -208,44 +209,40 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </button>
           </div>
         ) : (
-          <div className="flex flex-col gap-2.5">
-            <div className="flex items-center justify-between gap-2 px-1">
-              <AvatarStack people={TEAM} max={4} size={28} label="Team members" />
-              <span
-                className={cn('status-dot shrink-0', backendConnected ? 'success' : 'warning')}
-                title={backendConnected ? 'Connected' : 'Connecting'}
-              />
-            </div>
-
-            <div className="profile-row">
-              <div className="profile-chip" title={displayName}>
-                <div className="profile-avatar overflow-hidden">
-                  {primaryAvatar ? (
-                    <img
-                      src={primaryAvatar}
-                      alt={displayName}
-                      className="size-full rounded-full bg-[oklch(0.97_0_0)] object-cover"
-                    />
-                  ) : (
-                    initials
-                  )}
-                </div>
-                <div className="profile-meta">
-                  <span className="profile-name">{displayName}</span>
-                  <span className="profile-role">Workspace</span>
-                </div>
+          <div className="profile-row">
+            <div className="profile-chip" title={displayName}>
+              <div className="profile-avatar overflow-hidden">
+                {selectedAvatar ? (
+                  <img
+                    src={selectedAvatar}
+                    alt={displayName}
+                    className="size-full rounded-full bg-[oklch(0.97_0_0)] object-cover"
+                  />
+                ) : (
+                  initials
+                )}
               </div>
-
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => onSelectSection('settings')}
-                title="Open Settings"
-                aria-label="Open Settings"
-              >
-                <Settings size={14} strokeWidth={1.65} />
-              </button>
+              <div className="profile-meta">
+                <span className="profile-name">{displayName}</span>
+                <span className="profile-role flex items-center gap-1.5">
+                  <span
+                    className={cn('status-dot', backendConnected ? 'success' : 'warning')}
+                    style={{ width: 5, height: 5 }}
+                  />
+                  <span>Workspace</span>
+                </span>
+              </div>
             </div>
+
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => onSelectSection('settings')}
+              title="Change avatar & settings"
+              aria-label="Open Settings"
+            >
+              <Settings size={14} strokeWidth={1.65} />
+            </button>
           </div>
         )}
       </div>

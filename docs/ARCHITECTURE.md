@@ -1,64 +1,48 @@
-# AgentX Architecture & Phase 1 Specification
+# AgentX Architecture & System Specification
 
-## 1. Proposed Architecture
+## 1. Layered Architecture
 
-AgentX separates presentation, desktop OS capabilities, browser automation, and AI reasoning into four distinct layers:
+AgentX separates presentation, desktop OS integration, browser automation, and AI reasoning into four distinct layers:
 
 1. **Electron Desktop Shell (`desktop/electron`)**
-   - Manages application lifecycle, native window chrome, file dialogs, and secure local UI settings (`userData/agentx-preferences.json`).
-   - Enforces `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, and strict IPC channel validation via `preload.ts`.
-   - In Phase 2+, hosts embedded `WebContentsView` / browser workspace coordination and spawns/monitors the local FastAPI sidecar process.
+   - Manages application lifecycle, native Chromium `WebContentsView` tabs, file dialogs, and sanitized local settings (`userData/agentx-preferences.json`, including profile name, selected avatar, theme, and model migrations).
+   - Enforces `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, Content Security Policy headers, and strict IPC channel validation via `preload.ts`.
+   - `BackendSidecarManager` (`desktop/electron/backend/sidecar.ts`) dynamically allocates a free `127.0.0.1:<port>` loopback socket, generates a per-session `Bearer` token, launches the local FastAPI sidecar (resolving `backend/` from either the workspace or `process.resourcesPath` when packaged), and cleans up the process tree on exit.
 
-2. **React + TypeScript Renderer (`desktop/src`)**
-   - Three-pane layout: collapsible Sidebar (~250px), Main Workspace (Dashboard, Settings, and phased module views), and Right AI Activity Panel.
-   - Communicates strictly through the `window.agentx` preload API and (starting Phase 3) local authenticated HTTP/WebSocket calls to FastAPI.
-   - Never handles raw AI provider API keys in client-side source or localStorage.
+2. **React + TypeScript + Tailwind UI (`desktop/src`)**
+   - Responsive workspace layout featuring a collapsible Sidebar with slide-in logo morph (`244px` <-> `68px`), Chrome-style tab strip & omnibox, full-width Dashboard & AI Web Search output views (`FormattedResearchResult` + `SearchProgressAnimation`), Settings avatar & model controls, and a slide-animated Right AI Side Panel (hidden by default until opened by the user).
+   - Built with Tailwind CSS v4, shadcn structure (`desktop/components.json`, `desktop/src/lib/utils.ts`, `desktop/src/components/ui/xevrion-avatar-stack.tsx`), `motion/react` animations, and route/panel code splitting (`React.lazy` + Rollup `manualChunks`).
+   - Communicates strictly through `window.agentx` IPC bridges and authenticated local HTTP/WebSocket calls (`/ws/events?token=...`) to FastAPI—never holding raw AI provider keys in renderer memory or `localStorage`.
 
-3. **Python FastAPI + Asyncio Backend (`backend/`, Phase 3+)**
-   - **API Layer**: REST + WebSocket/SSE endpoints for task submission, live activity streaming, browser state, and report downloads.
-   - **AI Layer**: `AIProvider` interface with `NVIDIA NIM` (configurable Qwen model), handling retries, timeouts, rate limits, and structured JSON output parsing.
-   - **Agent Core**: `Planner`, `Executor`, `TaskManager`, `VerificationManager`, `AgentMemory`, and `ErrorRecoveryManager`. All browser actions are validated against strict action schemas—no arbitrary AI code execution.
-   - **Browser Manager**: Adapter-based Playwright orchestration (`Chromium` default, `Firefox` and `WebKit` optional) with configurable concurrency limits, isolated contexts, and crash recovery.
-   - **Search, Extraction, Comparison & Reports**: Modular `HTTPX + BeautifulSoup` fast path for static pages, Playwright DOM extraction for JS-heavy pages, SQLite persistence (PostgreSQL-ready via repository/SQLAlchemy abstraction), and PDF/CSV/Excel/JSON/Markdown exporters.
+3. **Python FastAPI + Asyncio Backend (`backend/`)**
+   - **API Layer**: Authenticated REST routes (`tasks`, `ai`, `browsers`, `research`, reports, memory, automations, schedules) and real-time WebSocket broadcasting (`/ws/events` emitting `task_status`, `task_log`, `task_plan`, `task_visit`, `task_completed`, `task_failed`).
+   - **AI Layer**: `AIProvider` interface with `OpenAICompatibleProvider` (`backend/ai/nvidia_nim.py`), defaulting to NVIDIA NIM Nemotron models (`nvidia/nemotron-3.5-lightning-30b-a3b` and `nvidia/nemotron-3.5-super-vl-120b-a12b`), automatic fallback when an outdated/rejected model name is passed, retries, timeouts, and JSON/plain-text synthesis recovery.
+   - **Agent Core**: `AgentPlanner` (query planning, finding synthesis, and grounded `POST /api/v1/tasks/{task_id}/followup` Q&A), `TaskManager`, `VerificationManager`, `AgentMemory`, `ErrorRecoveryManager`, and `ScheduleRunner` (`backend/tasks/scheduler.py` running due recurring schedules in FastAPI lifespan).
+   - **Browser Manager**: Adapter-based Playwright orchestration (`Chromium`, `Firefox`, `WebKit`) with configurable concurrency limits, isolated contexts, strict action schema validation (`backend/browsers/base.py`), and crash recovery.
+   - **Extraction, Comparison & Reports**: Fast `HTTPX + BeautifulSoup` extraction paired with automatic Playwright DOM rendering fallback (`_needs_browser_upgrade`) on JS-heavy sites, SQLite persistence (`backend/database/schema.sql`), and exports to **PDF, Excel (.xlsx), CSV, JSON, and Markdown**.
 
 ## 2. Communication Flow (Electron ↔ React ↔ Python ↔ Playwright ↔ NVIDIA NIM)
 
 ```text
 [React UI (Renderer)]
-   │  window.agentx IPC (native dialogs, theme/prefs, window controls)
+   │  window.agentx IPC (native dialogs, theme/avatar prefs, Chromium tab controls)
    ▼
 [Electron Preload + Main Process]
-   │  spawns & health-checks local FastAPI on 127.0.0.1:<port> with per-session token
+   │  allocates free 127.0.0.1:<port>, spawns FastAPI sidecar with ephemeral Bearer token
    ▼
-[Python FastAPI Backend] ◄──── WebSocket/SSE live task & browser events ────► [React UI]
-   ├──► [AIProvider (NVIDIA NIM / Qwen)] : HTTPS JSON (task plans, structured extraction, verification)
-   └──► [BrowserManager (Playwright)]   : CDP / browser protocol ──► Chromium / Firefox / WebKit
+[Python FastAPI Backend + ScheduleRunner] ◄── /ws/events (live logs, visits, completion) ──► [React UI]
+   ├──► [AIProvider (NVIDIA NIM / Nemotron)] : HTTPS JSON (plans, grounded summaries, follow-up Q&A)
+   └──► [BrowserManager (Playwright)]         : isolated Chromium / Firefox / WebKit contexts
 ```
 
-- **UI → Main**: Renderer invokes whitelisted `ipcRenderer.invoke` bridges via `contextBridge`.
-- **UI ↔ FastAPI (Phase 3+)**: Localhost loopback HTTP + WebSocket secured with a per-launch ephemeral bearer token generated by Electron Main and passed to both the backend process and renderer preload.
-- **FastAPI → NVIDIA NIM**: Backend-only HTTPS calls using `NVIDIA_API_KEY` from backend environment / OS credential store.
-- **FastAPI → Playwright**: Async browser contexts run isolated per task/site; page HTML/text is sanitized and treated strictly as untrusted data before entering AI prompts.
+## 3. Security & Technical Guardrails
 
-## 3. Important Technical Limitations
+- **Anti-Bot / CAPTCHA / Auth Gates**: Websites protected by Cloudflare Turnstile, CAPTCHAs, or human-verification gates (`AUTH_OR_BOT_SIGNALS`) must never be bypassed. `_needs_browser_upgrade` leaves gated pages untouched and pauses tasks in `Waiting for User` so the user can open the page directly in Browser and resume.
+- **Prompt Injection Defense**: Extracted HTML/DOM text is sanitized (`backend/security/sanitizer.py`) and strictly treated as untrusted data (`sources_data`) when passed to AI models; no AI-generated shell/Python/JS code is executed.
+- **Rate Limits & Model Availability**: Provider endpoints enforce RPM/TPM quotas and models can rotate; backend configuration validates `/v1/models` and falls back to the configured active `.env` model if needed.
+- **Packaging Hygiene**: [electron-builder.json](file:///d:/AgentX/desktop/electron-builder.json) excludes `.env`, `backend/data/**`, `tests/**`, and `__pycache__/**` from packaged resources (`desktop/release/`) so secrets and local databases are never bundled.
 
-- **Anti-Bot / CAPTCHA / Auth Gates**: Websites protected by Cloudflare Turnstile, CAPTCHAs, or strict anti-bot rules cannot and must not be bypassed. AgentX must pause in `Waiting for User` state for manual completion.
-- **NVIDIA NIM Free-Tier Rate Limits & Model Availability**: Hosted endpoints enforce RPM/TPM quotas and models can be deprecated or throttled. Model names must remain configurable and checked dynamically against `/v1/models` before execution.
-- **Prompt Injection via Untrusted Web Content**: Webpages can embed hidden instructions trying to hijack the agent. Webpage text must be delimited as untrusted data and validated against strict action schemas.
-- **Multi-Browser Resource Overhead**: Launching Chromium + Firefox + WebKit concurrently consumes high RAM/CPU. Only the required engine should launch, bounded by a configurable concurrency limit.
-- **Electron Browser Embedding vs. Playwright**: Playwright controls external/headless or headed Playwright browser processes, whereas the in-app Browser Workspace uses Electron `WebContentsView` (Phase 2) or streamed/synchronized session views. Keeping these boundaries clear prevents fragile coupling.
-- **Dynamic E-Commerce Markup**: Selectors on retail sites change frequently and prices vary by location/login; missing fields must remain `null` or `"Not available"`.
+## 4. Verification & Packaging Capabilities
 
-## 4. Development Checklist
-
-- [x] **Phase 0**: Architecture, limitations, environment verification, folder structure
-- [x] **Phase 1**: Desktop Foundation (Electron + React + TS, Baroworks dark/light theme, sidebar, dashboard, activity panel, settings, sample preview separation)
-- [x] **Phase 2**: Browser Workspace (Chrome-style tabs, address/search omnibox, navigation controls, bookmarks, history, zoom, fullscreen, and sandboxed Chromium `WebContentsView`)
-- [x] **Phase 3**: Python FastAPI Backend & Secure Electron Bridge (sidecar + ephemeral bearer token + async SQLite)
-- [x] **Phase 4**: AI Integration (`AIProvider` abstraction + NVIDIA NIM + configurable Qwen model + `/models` check)
-- [x] **Phase 5**: Playwright Browser Automation & Controlled Action Schema
-- [x] **Phase 6**: Autonomous AI Agent (`AgentPlanner`, `TaskManager`, `VerificationManager`, `ErrorRecoveryManager`)
-- [x] **Phase 7**: Multi-Browser & Parallel Research (`Chromium`, `Firefox`, `WebKit` modular adapters + concurrency semaphore)
-- [x] **Phase 8**: Data Extraction, Comparison Engine & Report Exports (`PDF`, `Excel`, `CSV`, `JSON`, `Markdown`)
-- [x] **Phase 9**: Security Hardening, Auth Detection, Untrusted Data Sanitization & Diagnostics
-- [x] **Phase 10**: Memory, Automation Templates & Scheduled Research Definitions
+- Backend unit & API suite (`pytest`): action validation, extraction/comparison matrix, JS-upgrade + CAPTCHA heuristics, report exporters, follow-up Q&A endpoint, and background `ScheduleRunner` execution.
+- Desktop bundle & packaging: `npm run typecheck`, `npm run build` (code-split Vite + Electron TypeScript), `npm run pack`, and `npm run dist:win` using custom AgentX icons (`desktop/build/icon.ico` & `desktop/build/icon.png`).

@@ -199,6 +199,8 @@ export interface ScheduleRecord {
   instruction: string;
   interval_minutes: number;
   enabled: boolean;
+  last_run_at?: string | null;
+  next_run_at?: string | null;
   created_at: string;
 }
 
@@ -374,6 +376,15 @@ export const backendClient = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  toggleSchedule: (scheduleId: string) =>
+    apiRequest<{ enabled: boolean }>(`/api/v1/schedules/${scheduleId}/toggle`, { method: 'POST' }),
+
+  runScheduleNow: (scheduleId: string) =>
+    apiRequest<{ task: BackendTask }>(`/api/v1/schedules/${scheduleId}/run`, { method: 'POST' }),
+
+  deleteSchedule: (scheduleId: string) =>
+    apiRequest<{ deleted: boolean }>(`/api/v1/schedules/${scheduleId}`, { method: 'DELETE' }),
 };
 
 export type TaskSocketEvent =

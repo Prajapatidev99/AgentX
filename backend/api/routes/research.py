@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -14,6 +14,7 @@ from backend.database.connection import db
 from backend.extraction.extractor import build_comparison_matrix, extractor
 from backend.reports.generator import ReportFormat, generate_report
 from backend.security.auth import verify_local_token
+from backend.tasks.task_manager import task_manager
 
 router = APIRouter(
     prefix="/api/v1",
@@ -187,10 +188,12 @@ async def list_schedules() -> dict[str, object]:
 @router.post("/schedules")
 async def create_schedule(body: CreateScheduleRequest) -> dict[str, object]:
     sid = f"sched-{uuid.uuid4().hex[:8]}"
-    now = datetime.now(timezone.utc).isoformat()
+    now_dt = datetime.now(timezone.utc)
+    now = now_dt.isoformat()
+    next_run = (now_dt + timedelta(minutes=body.interval_minutes)).isoformat()
     await db.conn.execute(
-        "INSERT INTO schedules (id, automation_id, name, instruction, interval_minutes, enabled, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)",
-        (sid, body.automation_id, body.name, body.instruction, body.interval_minutes, now),
+        "INSERT INTO schedules (id, automation_id, name, instruction, interval_minutes, enabled, next_run_at, created_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?)",
+        (sid, body.automation_id, body.name, body.instruction, body.interval_minutes, next_run, now),
     )
     await db.conn.commit()
     return {
@@ -200,6 +203,51 @@ async def create_schedule(body: CreateScheduleRequest) -> dict[str, object]:
             "instruction": body.instruction,
             "interval_minutes": body.interval_minutes,
             "enabled": True,
+            "next_run_at": next_run,
             "created_at": now,
         }
     }
+
+
+@router.post("/schedules/{schedule_id}/toggle")
+async def toggle_schedule(schedule_id: str) -> dict[str, object]:
+    async with db.conn.execute(
+        "SELECT enabled FROM schedules WHERE id = ?", (schedule_id,)
+    ) as cur:
+        row = await cur.fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Schedule not found")
+    new_enabled = 0 if row["enabled"] else 1
+    await db.conn.execute(
+        "UPDATE schedules SET enabled = ? WHERE id = ?", (new_enabled, schedule_id)
+    )
+    await db.conn.commit()
+    return {"enabled": bool(new_enabled)}
+
+
+@router.post("/schedules/{schedule_id}/run")
+async def run_schedule_now(schedule_id: str) -> dict[str, object]:
+    async with db.conn.execute(
+        "SELECT instruction, interval_minutes FROM schedules WHERE id = ?", (schedule_id,)
+    ) as cur:
+        row = await cur.fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Schedule not found")
+    now_dt = datetime.now(timezone.utc)
+    next_run = (now_dt + timedelta(minutes=max(5, int(row["interval_minutes"] or 60)))).isoformat()
+    task = await task_manager.start_task(str(row["instruction"]))
+    await db.conn.execute(
+        "UPDATE schedules SET last_run_at = ?, next_run_at = ? WHERE id = ?",
+        (now_dt.isoformat(), next_run, schedule_id),
+    )
+    await db.conn.commit()
+    return {"task": task}
+
+
+@router.delete("/schedules/{schedule_id}")
+async def delete_schedule(schedule_id: str) -> dict[str, object]:
+    cur = await db.conn.execute("DELETE FROM schedules WHERE id = ?", (schedule_id,))
+    await db.conn.commit()
+    if cur.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Schedule not found")
+    return {"deleted": True}

@@ -5,6 +5,7 @@ import {
   Paperclip,
   Send,
   Sparkles,
+  Trash2,
   X,
 } from 'lucide-react';
 import type {
@@ -17,6 +18,7 @@ import { backendClient, type BackendTask } from '@/services/backendClient';
 import { SUGGESTED_TASKS } from '@/services/samplePreviewData';
 import { SpinnerSvg } from '@/components/Common/Icons';
 import { FormattedResearchResult } from '@/components/Common/FormattedResearchResult';
+import { SearchProgressAnimation } from '@/components/Common/SearchProgressAnimation';
 import { AvatarStack, TEAM } from '@/components/ui/xevrion-avatar-stack';
 
 interface DashboardViewProps {
@@ -34,6 +36,8 @@ interface DashboardViewProps {
   backendTasks: BackendTask[];
   focusedBackendTaskId: string | null;
   onSelectBackendTask: (taskId: string) => void;
+  onDeleteBackendTask?: (taskId: string) => void;
+  onResumeBackendTask?: (taskId: string) => void;
   onOpenUrlInBrowser: (url: string) => void;
   preferences: UserPreferences;
   promptInputRef: React.RefObject<HTMLTextAreaElement | null>;
@@ -54,6 +58,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   backendTasks,
   focusedBackendTaskId,
   onSelectBackendTask,
+  onDeleteBackendTask,
+  onResumeBackendTask,
   onOpenUrlInBrowser,
   promptInputRef,
 }) => {
@@ -254,24 +260,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
 
         {isSimulating && (!activeTask || !activeTask.result) ? (
-          <div className="flex flex-col gap-3 rounded-xl p-4" style={{ background: 'var(--bg-input)', border: '1px solid var(--border-subtle)' }}>
-            <div className="flex items-center justify-between text-xs" style={{ color: 'var(--text-main)' }}>
-              <span className="font-medium">{activity.statusLabel}</span>
-              <span className="font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                {activity.progressPercent}%
-              </span>
-            </div>
-            <div className="progress-track">
-              <div
-                className="progress-fill running"
-                style={{ width: `${activity.progressPercent}%` }}
-              />
-            </div>
-          </div>
+          <SearchProgressAnimation
+            query={activeTask?.instruction || promptText.trim() || 'Live search'}
+            statusLabel={activity.statusLabel}
+            progressPercent={activity.progressPercent}
+            websitesVisited={
+              activity.websitesVisited.length > 0
+                ? activity.websitesVisited
+                : activeTask?.visited_urls ?? []
+            }
+          />
         ) : activeTask ? (
           <FormattedResearchResult
             task={activeTask}
             onOpenUrlInBrowser={onOpenUrlInBrowser}
+            onResumeTask={onResumeBackendTask}
             onExportReport={(task, fmt) => void handleExportTask(task, fmt)}
           />
         ) : (
@@ -296,19 +299,44 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {backendTasks.slice(0, 8).map((task) => {
               const isSelected = activeTask?.id === task.id;
               return (
-                <button
+                <div
                   key={task.id}
-                  type="button"
+                  role="button"
+                  tabIndex={0}
                   onClick={() => onSelectBackendTask(task.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onSelectBackendTask(task.id);
+                    }
+                  }}
                   className="task-row text-left transition-colors"
                   style={{
+                    cursor: 'pointer',
                     borderColor: isSelected ? 'var(--border-strong)' : undefined,
                     background: isSelected ? 'var(--bg-card-elevated)' : undefined,
                   }}
                 >
                   <div className="task-row-top">
                     <span className="task-instruction">{task.instruction}</span>
-                    <span className="status-badge">{task.status}</span>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <span className="status-badge">{task.status}</span>
+                      {onDeleteBackendTask && (
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          style={{ width: 22, height: 22 }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDeleteBackendTask(task.id);
+                          }}
+                          title="Delete search"
+                          aria-label={`Delete search ${task.instruction}`}
+                        >
+                          <Trash2 size={11} />
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <div className="task-meta">
                     <span>{task.visited_urls.length} websites</span>
@@ -317,7 +345,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       {new Date(task.created_at).toLocaleTimeString()}
                     </span>
                   </div>
-                </button>
+                </div>
               );
             })}
           </div>

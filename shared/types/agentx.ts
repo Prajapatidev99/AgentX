@@ -91,6 +91,7 @@ export interface UserPreferences {
   enableMemory: boolean;
   requireConfirmationForSensitiveActions: boolean;
   profileName: string;
+  profileAvatar?: string;
 }
 
 export interface AttachmentItem {

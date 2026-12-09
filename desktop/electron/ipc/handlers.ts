@@ -35,6 +35,8 @@ const DEFAULT_PREFERENCES: UserPreferences = {
   enableMemory: true,
   requireConfirmationForSensitiveActions: true,
   profileName: 'Dev',
+  profileAvatar:
+    'https://cdn.21st.dev/assets/mirror/21/21f93f62c6259f38aab8cbbb4dde803609ce3a2df8a02cfe0d216733dad96d5d.svg',
 };
 
 const VALID_THEMES: ReadonlySet<ThemeMode> = new Set(['dark', 'light']);
@@ -106,6 +108,12 @@ function sanitizePreferences(raw: unknown): UserPreferences {
   const profileName =
     rawProfileName === 'Local Researcher' ? DEFAULT_PREFERENCES.profileName : rawProfileName;
 
+  const profileAvatar =
+    typeof input.profileAvatar === 'string' &&
+    (input.profileAvatar === '' || /^https:\/\//i.test(input.profileAvatar))
+      ? input.profileAvatar.slice(0, 320)
+      : DEFAULT_PREFERENCES.profileAvatar;
+
   return {
     theme,
     sidebarCollapsed: Boolean(input.sidebarCollapsed),
@@ -125,6 +133,7 @@ function sanitizePreferences(raw: unknown): UserPreferences {
         ? input.requireConfirmationForSensitiveActions
         : DEFAULT_PREFERENCES.requireConfirmationForSensitiveActions,
     profileName,
+    profileAvatar,
   };
 }
 

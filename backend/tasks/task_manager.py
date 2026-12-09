@@ -14,7 +14,7 @@ from backend.ai.provider import AIProviderError
 from backend.config import get_settings
 from backend.database.connection import db
 from backend.extraction.extractor import ExtractedPageData, extractor
-from backend.search.search_manager import search_manager
+from backend.search.search_manager import SearchResultItem, search_manager
 
 URL_RE = re.compile(r"https?://[^\s,]+")
 
@@ -199,16 +199,21 @@ class TaskManager:
             await self._wait_if_paused(task_id)
 
             candidate_urls: list[str] = list(plan.target_urls)
+            search_hits: dict[str, SearchResultItem] = {}
             for query in plan.search_queries[:2]:
                 await self._log(task_id, "search", f"Searching public web for: {query}")
                 results = await search_manager.search_web(query, max_results=4, engine=engine)
-                candidate_urls.extend(r.url for r in results)
+                for r in results:
+                    search_hits.setdefault(r.url.split("#")[0], r)
+                    candidate_urls.append(r.url)
 
             # Broaden fallback to raw user instruction via browser search if refined queries yielded empty
             if not candidate_urls:
                 await self._log(task_id, "search", "Broadening search via Playwright browser...")
                 results = await search_manager.search_web(instruction[:120], max_results=4, engine=engine)
-                candidate_urls.extend(r.url for r in results)
+                for r in results:
+                    search_hits.setdefault(r.url.split("#")[0], r)
+                    candidate_urls.append(r.url)
 
             urls = search_manager.deduplicate_urls(candidate_urls)[:6]
             if not urls:
@@ -244,11 +249,104 @@ class TaskManager:
             extracted_pages = await asyncio.gather(*(_fetch_one(u) for u in urls))
             visited_urls = [p.url for p in extracted_pages]
 
-            # Check if any page hit an auth/CAPTCHA gate exclusively with zero valid sources
             valid_pages = [p for p in extracted_pages if p.error is None]
             if not valid_pages:
-                first_err = extracted_pages[0].error or "All target websites failed to load."
-                raise RuntimeError(first_err)
+                if not search_hits:
+                    first_err = extracted_pages[0].error or "All target websites failed to load."
+                    raise RuntimeError(first_err)
+
+                # Websites rejected automated page scraping (e.g. HTTP/2 CDN or anti-bot),
+                # but search snippets & direct booking/website links are ready for the browser.
+                hit_list = list(search_hits.values())[:8]
+                ai_analysis = None
+                if ai_available:
+                    await self._log(task_id, "analyze", "Summarizing matching websites for browser...")
+                    snippet_payload = [
+                        {
+                            "url": h.url[:220],
+                            "title": h.title,
+                            "headings": [h.title] if h.title else [],
+                            "products": [],
+                            "prices": [],
+                            "emails": [],
+                            "phones": [],
+                            "tables": [],
+                            "excerpt": h.snippet[:1200],
+                        }
+                        for h in hit_list
+                    ]
+                    try:
+                        ai_analysis = await planner.synthesize_findings(
+                            instruction,
+                            snippet_payload,
+                            provider_id=provider_id,
+                            model=model,
+                            base_url=base_url,
+                        )
+                    except AIProviderError:
+                        ai_analysis = None
+
+                direct_products = [
+                    {
+                        "name": h.title or h.url,
+                        "price": "See site",
+                        "url": h.url,
+                        "source": h.title[:45] or h.url,
+                        "details": h.snippet or "Open this website directly in your browser to view live options.",
+                    }
+                    for h in hit_list
+                ]
+                verified_sources = [h.url for h in hit_list]
+                final_result = {
+                    "objective": plan.objective,
+                    "used_ai": bool(ai_analysis),
+                    "summary": (
+                        ai_analysis.get("summary")
+                        if ai_analysis and ai_analysis.get("summary")
+                        else f"Found {len(hit_list)} matching website(s). Click any Visit Website card below to open and continue directly in your browser."
+                    ),
+                    "products": direct_products,
+                    "comparison": {"columns": [], "rows": [], "conflicts": [], "missing_fields_count": 0},
+                    "key_findings": (
+                        list(ai_analysis.get("verified_findings") or [])
+                        if ai_analysis
+                        else [f"{h.title}: {h.snippet}" if h.snippet else h.title for h in hit_list[:4] if h.title]
+                    ),
+                    "sources": verified_sources,
+                    "failed_sources": [
+                        {"url": p.url, "error": error_recovery.classify(RuntimeError(p.error or "")).message}
+                        for p in extracted_pages
+                        if p.error
+                    ],
+                    "limitations": [
+                        "Direct live scraping was restricted by these websites; open any Visit Website card in Browser to view live prices or book."
+                    ],
+                    "conclusion": (
+                        ai_analysis.get("conclusion")
+                        if ai_analysis and ai_analysis.get("conclusion")
+                        else "Click Visit Website on any option above to view live schedules, prices, or complete booking in Browser."
+                    ),
+                }
+                await db.update_task(
+                    task_id,
+                    {
+                        "status": "Completed",
+                        "visited_urls": verified_sources,
+                        "extracted_data": [{"title": h.title, "url": h.url} for h in hit_list],
+                        "result": final_result,
+                        "completed_at": datetime.now(timezone.utc).isoformat(),
+                    },
+                )
+                await self._log(task_id, "complete", "Found websites ready to open in browser.")
+                await self._broadcast(
+                    {
+                        "type": "task_completed",
+                        "task_id": task_id,
+                        "status": "Completed",
+                        "result": final_result,
+                    }
+                )
+                return
 
             ai_analysis: dict[str, Any] | None = None
             if ai_available:
