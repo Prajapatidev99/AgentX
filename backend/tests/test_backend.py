@@ -655,3 +655,25 @@ def test_provider_api_key_management_is_masked_and_persisted(
         assert cleared.status_code == 200
         assert cleared.json()["configured"] is False
         assert "GEMINI_API_KEY=" not in env_file.read_text(encoding="utf-8")
+
+
+def test_hosted_proxy_routing_without_local_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    from backend.ai.model_config import create_ai_provider
+
+    monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
+    monkeypatch.setenv("AGENTX_AI_PROXY_URL", "https://proxy.agentx.example/v1")
+
+    auto_provider = create_ai_provider("nvidia-nim")
+    assert auto_provider.provider_id == "hosted-proxy"
+    assert auto_provider.base_url == "https://proxy.agentx.example/v1"
+    assert auto_provider.api_key is None
+
+    explicit_provider = create_ai_provider("hosted-proxy")
+    assert explicit_provider.provider_id == "hosted-proxy"
+    assert explicit_provider.base_url == "https://proxy.agentx.example/v1"
+
+    monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-direct-user-key")
+    direct_provider = create_ai_provider("nvidia-nim")
+    assert direct_provider.provider_id == "nvidia-nim"
+    assert direct_provider.base_url == "https://integrate.api.nvidia.com/v1"
+    assert direct_provider.api_key == "nvapi-direct-user-key"

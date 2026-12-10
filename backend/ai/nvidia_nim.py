@@ -72,7 +72,8 @@ class OpenAICompatibleProvider(AIProvider):
         return headers
 
     async def list_models(self) -> list[AIModelInfo]:
-        if not self.api_key and self.provider_id != "custom-openai":
+        keyless_allowed = self.provider_id in ("custom-openai", "hosted-proxy")
+        if not self.api_key and not keyless_allowed:
             raise AIProviderError(
                 f"API key is not configured for provider '{self.provider_id}'.",
                 code="missing_api_key",
@@ -105,8 +106,13 @@ class OpenAICompatibleProvider(AIProvider):
         return models
 
     async def health_check(self, configured_model: str) -> AIHealthStatus:
-        configured = bool(self.api_key) or self.provider_id == "custom-openai"
-        masked = mask_secret(self.api_key)
+        keyless_allowed = self.provider_id in ("custom-openai", "hosted-proxy")
+        configured = bool(self.api_key) or keyless_allowed
+        masked = (
+            "Hosted Proxy (Managed)"
+            if self.provider_id == "hosted-proxy"
+            else mask_secret(self.api_key)
+        )
         if not configured:
             return AIHealthStatus(
                 provider=self.provider_id,
@@ -157,9 +163,10 @@ class OpenAICompatibleProvider(AIProvider):
         expect_json: bool = False,
         enable_thinking: bool | None = None,
     ) -> AIResponse:
-        if not self.api_key and self.provider_id != "custom-openai":
+        keyless_allowed = self.provider_id in ("custom-openai", "hosted-proxy")
+        if not self.api_key and not keyless_allowed:
             raise AIProviderError(
-                f"API key not configured for '{self.provider_id}'. Set it in backend/.env.",
+                f"API key not configured for '{self.provider_id}'. Set it in Settings or backend/.env.",
                 code="missing_api_key",
             )
 
@@ -172,7 +179,7 @@ class OpenAICompatibleProvider(AIProvider):
         }
         if top_p is not None:
             body["top_p"] = top_p
-        if enable_thinking is not None and self.provider_id == "nvidia-nim":
+        if enable_thinking is not None and self.provider_id in ("nvidia-nim", "hosted-proxy"):
             body["chat_template_kwargs"] = {"enable_thinking": enable_thinking}
             if enable_thinking:
                 body["reasoning_budget"] = max(1024, min(max_tokens, 8192))

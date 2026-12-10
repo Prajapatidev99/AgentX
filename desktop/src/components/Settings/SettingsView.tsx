@@ -39,6 +39,10 @@ const PROVIDER_DEFAULTS: Record<AIProviderId, { baseUrl: string; sampleModel: st
     baseUrl: 'https://integrate.api.nvidia.com/v1',
     sampleModel: 'nvidia/nemotron-3.5-lightning-30b-a3b',
   },
+  'hosted-proxy': {
+    baseUrl: 'http://127.0.0.1:8787/v1',
+    sampleModel: 'nvidia/nemotron-3.5-lightning-30b-a3b',
+  },
   gemini: {
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
     sampleModel: 'gemini-2.5-flash',
@@ -422,6 +426,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               onChange={(e) => handleProviderChange(e.target.value as AIProviderId)}
             >
               <option value="nvidia-nim">NVIDIA NIM (Primary)</option>
+              <option value="hosted-proxy">Hosted AI Proxy (No User Key Needed)</option>
               <option value="gemini">Google Gemini (Adapter)</option>
               <option value="groq">Groq (Adapter)</option>
               <option value="custom-openai">Custom OpenAI-Compatible</option>
@@ -466,7 +471,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             />
           </div>
 
-          <div className="form-field">
+          {draft.aiProvider === 'hosted-proxy' ? (
+            <div className="alert-banner">
+              <KeyRound size={15} strokeWidth={1.65} style={{ flexShrink: 0 }} />
+              <div>
+                <strong>Hosted AI Proxy active:</strong> requests forward to the proxy{' '}
+                <strong>API Base URL</strong> above (where your key is stored safely as a server
+                secret). No user API key is required on this PC.
+              </div>
+            </div>
+          ) : (
+            <div className="form-field">
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
               <label className="form-label" htmlFor="provider-apikey-input">
                 Provider API Key
@@ -569,6 +584,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             )}
           </div>
+          )}
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <button

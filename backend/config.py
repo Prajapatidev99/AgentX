@@ -40,6 +40,7 @@ class Settings:
     ai_base_url: str
     ai_model: str
     ai_vision_model: str
+    ai_proxy_url: str | None
     nvidia_api_key: str | None
     gemini_api_key: str | None
     groq_api_key: str | None
@@ -48,6 +49,10 @@ class Settings:
     db_path: Path
     reports_dir: Path
     browser_profiles_dir: Path
+
+
+# Optional deployed Cloudflare Worker proxy URL (e.g. "https://agentx-ai-proxy.<subdomain>.workers.dev/v1")
+DEFAULT_AI_PROXY_URL = ""
 
 
 PROVIDER_KEY_ENV_MAP: dict[str, str] = {
@@ -83,6 +88,7 @@ def get_settings() -> Settings:
         ai_vision_model=os.getenv(
             "AGENTX_VISION_MODEL", "nvidia/nemotron-3.5-super-vl-120b-a12b"
         ),
+        ai_proxy_url=os.getenv("AGENTX_AI_PROXY_URL", DEFAULT_AI_PROXY_URL).strip() or None,
         nvidia_api_key=os.getenv("NVIDIA_API_KEY") or None,
         gemini_api_key=os.getenv("GEMINI_API_KEY") or None,
         groq_api_key=os.getenv("GROQ_API_KEY") or None,

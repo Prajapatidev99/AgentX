@@ -1,0 +1,12 @@
+name = "agentx-ai-proxy"
+main = "worker.js"
+compatibility_date = "2025-01-01"
+
+[vars]
+RATE_LIMIT_PER_WINDOW = "30"
+# ALLOWED_MODELS = "nvidia/nemotron-3.5-lightning-30b-a3b,nvidia/nemotron-3.5-super-vl-120b-a12b,qwen/qwen2.5-72b-instruct"
+
+# Optional persistent KV namespace for multi-edge rate limiting:
+# [[kv_namespaces]]
+# binding = "RATE_LIMIT_KV"
+# id = "YOUR_CLOUDFLARE_KV_NAMESPACE_ID"

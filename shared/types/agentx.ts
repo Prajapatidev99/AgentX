@@ -22,7 +22,7 @@ export type TaskStatus =
 
 export type BrowserEngine = 'chromium' | 'firefox' | 'webkit';
 
-export type AIProviderId = 'nvidia-nim' | 'gemini' | 'groq' | 'custom-openai';
+export type AIProviderId = 'nvidia-nim' | 'hosted-proxy' | 'gemini' | 'groq' | 'custom-openai';
 
 export type SearchEngineId = 'duckduckgo' | 'bing' | 'google';
 

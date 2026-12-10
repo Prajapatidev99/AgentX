@@ -12,10 +12,28 @@ def create_ai_provider(
     settings = get_settings()
     active_provider = (provider_id or settings.ai_provider).strip().lower()
 
+    if active_provider == "hosted-proxy":
+        return OpenAICompatibleProvider(
+            provider_id="hosted-proxy",
+            base_url=base_url or settings.ai_proxy_url or "http://127.0.0.1:8787/v1",
+            api_key=None,
+        )
+
     if active_provider == "nvidia-nim":
+        effective_base = (base_url or settings.ai_base_url or "https://integrate.api.nvidia.com/v1").rstrip("/")
+        if (
+            not settings.nvidia_api_key
+            and settings.ai_proxy_url
+            and effective_base == "https://integrate.api.nvidia.com/v1"
+        ):
+            return OpenAICompatibleProvider(
+                provider_id="hosted-proxy",
+                base_url=settings.ai_proxy_url,
+                api_key=None,
+            )
         return OpenAICompatibleProvider(
             provider_id="nvidia-nim",
-            base_url=base_url or settings.ai_base_url or "https://integrate.api.nvidia.com/v1",
+            base_url=effective_base,
             api_key=settings.nvidia_api_key,
         )
 
