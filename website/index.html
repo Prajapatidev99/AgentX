@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AgentX — AI Web Browser &amp; Autonomous Workspace</title>
+    <meta
+      name="description"
+      content="Download AgentX for Windows. An autonomous AI desktop web browser that searches multiple websites, extracts structured prices and specs, compares results, and exports PDF, Excel, and Markdown reports locally."
+    />
+    <link rel="icon" type="image/png" href="./assets/icon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="container header-inner">
+        <a href="#top" class="brand">
+          <img src="./assets/icon.png" alt="AgentX logo" width="32" height="32" class="brand-logo" />
+          <span class="brand-name">AgentX</span>
+          <span class="version-pill" id="nav-version">v0.1.0</span>
+        </a>
+
+        <nav class="nav-links" aria-label="Primary navigation">
+          <a href="#features">Features</a>
+          <a href="#workflow">How It Works</a>
+          <a href="#install">Install Guide</a>
+          <a href="#architecture">Security &amp; Stack</a>
+        </nav>
+
+        <div class="header-actions">
+          <button
+            type="button"
+            class="icon-toggle"
+            id="theme-toggle"
+            aria-label="Toggle color theme"
+            title="Switch Dark / Light mode"
+          >
+            <span id="theme-icon" aria-hidden="true">☀</span>
+          </button>
+          <a
+            class="btn btn-secondary btn-sm header-github-btn"
+            href="https://github.com/Prajapatidev99/AgentX"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            GitHub
+          </a>
+          <a
+            class="btn btn-primary btn-sm"
+            id="header-download-btn"
+            href="https://github.com/Prajapatidev99/AgentX/releases/download/v0.1.0/AgentX.Setup.0.1.0.exe"
+          >
+            Download .EXE
+          </a>
+        </div>
+      </div>
+    </header>
+
+    <main id="top">
+      <!-- Hero Section -->
+      <section class="hero">
+        <div class="hero-glow" aria-hidden="true"></div>
+        <div class="container hero-grid">
+          <div class="hero-copy">
+            <div class="eyebrow">
+              <span class="pulse-dot"></span>
+              <span>WINDOWS DESKTOP RELEASE • <span id="hero-release-tag">v0.1.0</span></span>
+            </div>
+
+            <h1>
+              Search the real web.<br />
+              Compare in seconds.
+            </h1>
+
+            <p class="hero-subtitle">
+              AgentX combines a hardened Chromium desktop browser with a local Python FastAPI &amp;
+              Playwright automation engine. Give it a goal — it searches live websites, extracts
+              verified prices and specs, builds comparison tables, and exports clean reports locally.
+            </p>
+
+            <div class="download-box">
+              <div class="cta-row">
+                <a
+                  class="btn btn-primary btn-lg"
+                  id="primary-download-btn"
+                  href="https://github.com/Prajapatidev99/AgentX/releases/download/v0.1.0/AgentX.Setup.0.1.0.exe"
+                >
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                    <polyline points="7 10 12 15 17 10" />
+                    <line x1="12" y1="15" x2="12" y2="3" />
+                  </svg>
+                  <span>Download for Windows (.exe)</span>
+                </a>
+
+                <a
+                  class="btn btn-secondary btn-lg hidden"
+                  id="mirror-download-btn"
+                  href="#"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Fast Mirror (Google Drive)
+                </a>
+
+                <a
+                  class="btn btn-secondary btn-lg"
+                  id="releases-link"
+                  href="https://github.com/Prajapatidev99/AgentX/releases/tag/v0.1.0"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Release Notes
+                </a>
+              </div>
+
+              <div class="download-meta">
+                <span>Installer: <strong id="asset-name">AgentX.Setup.0.1.0.exe</strong></span>
+                <span>•</span>
+                <span>Size: <strong id="asset-size">150 MB</strong></span>
+                <span>•</span>
+                <span>OS: <strong>Windows 10 / 11 (x64)</strong></span>
+              </div>
+
+              <div class="checksum-bar">
+                <span class="checksum-label">SHA-256</span>
+                <code id="asset-sha">89e5e2b6d205decef45d0c64cc7060b817f797395b433ec87f3710d6e65f3a81</code>
+                <button type="button" class="copy-btn" id="copy-sha-btn">Copy</button>
+              </div>
+            </div>
+
+            <div class="hero-trust">
+              <span>✓ No Python install required</span>
+              <span>✓ Works offline/without AI key (fallback mode)</span>
+              <span>✓ Local SQLite data &amp; keys</span>
+            </div>
+          </div>
+
+          <!-- Interactive Workspace Mockup -->
+          <div class="hero-mockup" aria-label="AgentX desktop interface preview">
+            <div class="window-chrome">
+              <div class="window-dots" aria-hidden="true">
+                <span></span><span></span><span></span>
+              </div>
+              <div class="window-title">AgentX — Desktop AI Web Workspace</div>
+              <div class="window-badge">Loopback Sidecar • Connected</div>
+            </div>
+
+            <div class="window-body">
+              <aside class="mock-sidebar">
+                <div class="mock-brand">
+                  <img src="./assets/icon.png" alt="" width="20" height="20" />
+                  <span>AgentX</span>
+                </div>
+                <div class="mock-nav active">Dashboard</div>
+                <div class="mock-nav">AI Web Search</div>
+                <div class="mock-nav">Browser Tabs</div>
+                <div class="mock-nav">Reports &amp; Exports</div>
+                <div class="mock-nav">Schedules</div>
+                <div class="mock-nav">Settings</div>
+              </aside>
+
+              <div class="mock-content">
+                <div class="mock-prompt-card">
+                  <span class="mock-label">TASK QUERY</span>
+                  <div class="mock-query">
+                    “Find top 5 wireless earbuds under ₹2,500 and compare battery, ANC, and price.”
+                  </div>
+                </div>
+
+                <div class="mock-stages">
+                  <span class="stage done">1. AI Plan</span>
+                  <span class="stage done">2. Search 4 Sites</span>
+                  <span class="stage done">3. Verify Specs</span>
+                  <span class="stage active">4. Comparison Ready</span>
+                </div>
+
+                <div class="mock-results-card">
+                  <div class="mock-results-head">
+                    <strong>Verified Product Matrix</strong>
+                    <div class="mock-exports">
+                      <span>PDF</span><span>XLSX</span><span>CSV</span><span>MD</span>
+                    </div>
+                  </div>
+                  <div class="mock-row">
+                    <span>Option A • 45dB ANC • 42h</span>
+                    <strong>₹2,199</strong>
+                  </div>
+                  <div class="mock-row">
+                    <span>Option B • Dual Mic • 38h</span>
+                    <strong>₹1,899</strong>
+                  </div>
+                  <div class="mock-row">
+                    <span>Option C • Low Latency • 32h</span>
+                    <strong>₹1,499</strong>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Core Highlights Strip -->
+      <section class="stats-strip">
+        <div class="container stats-grid">
+          <div class="stat-item">
+            <div class="stat-value">3 Engines</div>
+            <div class="stat-label">Chromium, Firefox &amp; WebKit adapters with Chrome/Edge fallback</div>
+          </div>
+          <div class="stat-item">
+            <div class="stat-value">5 Formats</div>
+            <div class="stat-label">One-click export to PDF, Excel (.xlsx), CSV, Markdown &amp; JSON</div>
+          </div>
+          <div class="stat-item">
+            <div class="stat-value">4 AI Providers</div>
+            <div class="stat-label">NVIDIA NIM, Google Gemini, Groq, or local Ollama / OpenAI-compatible</div>
+          </div>
+          <div class="stat-item">
+            <div class="stat-value">100% Local</div>
+            <div class="stat-label">History, SQLite memory, reports, and API keys stay strictly on your PC</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Features Section -->
+      <section id="features" class="section">
+        <div class="container">
+          <div class="section-head">
+            <span class="section-kicker">CAPABILITIES</span>
+            <h2>Everything inside AgentX</h2>
+            <p>
+              Built to replace dozens of open tabs with a structured, verifiable research and
+              browsing workflow.
+            </p>
+          </div>
+
+          <div class="cards-grid">
+            <article class="feature-card">
+              <div class="feature-icon">01</div>
+              <h3>Autonomous AI Task Planner</h3>
+              <p>
+                Breaks complex questions into focused search queries, visits multiple live websites,
+                runs a self-correction reflection pass if initial data is thin, and synthesizes a
+                direct answer.
+              </p>
+            </article>
+
+            <article class="feature-card">
+              <div class="feature-icon">02</div>
+              <h3>Built-in Multi-Tab Chromium Browser</h3>
+              <p>
+                Browse natively inside Electron <code>WebContentsView</code> tabs with Chrome-style
+                tab switching, smart Omnibox search, bookmarks, browsing history, local page cache,
+                and zoom controls.
+              </p>
+            </article>
+
+            <article class="feature-card">
+              <div class="feature-icon">03</div>
+              <h3>JS-Aware Smart Extraction</h3>
+              <p>
+                Starts with fast <code>HTTPX + BeautifulSoup</code> parsing and automatically
+                upgrades to headless Playwright browsers on JS-heavy shopping and travel sites —
+                while pausing safely for CAPTCHA or login gates.
+              </p>
+            </article>
+
+            <article class="feature-card">
+              <div class="feature-icon">04</div>
+              <h3>Visual AI Screenshot Intelligence</h3>
+              <p>
+                Reads prices, banners, and layout elements straight from rendered webpage
+                screenshots using Vision-Language models when page markup alone is sparse.
+              </p>
+            </article>
+
+            <article class="feature-card">
+              <div class="feature-icon">05</div>
+              <h3>Interactive Filter &amp; Follow-Up Q&amp;A</h3>
+              <p>
+                Filter extracted cards by keyword or price, click <strong>Visit Website</strong> to
+                jump straight into the built-in browser, or ask follow-up questions over gathered
+                sources.
+              </p>
+            </article>
+
+            <article class="feature-card">
+              <div class="feature-icon">06</div>
+              <h3>Works Even Without an AI Key</h3>
+              <p>
+                If no API key is configured, AgentX cleanly falls back to deterministic web search,
+                structured extraction, clickable source cards, and full desktop browsing — then
+                unlocks full AI planning whenever you add a key in Settings.
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- How It Works -->
+      <section id="workflow" class="section section-alt">
+        <div class="container">
+          <div class="section-head">
+            <span class="section-kicker">WORKFLOW</span>
+            <h2>From prompt to verified report in 3 steps</h2>
+          </div>
+
+          <div class="steps-grid">
+            <div class="step-card">
+              <span class="step-num">STEP 01</span>
+              <h3>Plan &amp; Search</h3>
+              <p>
+                AgentX converts your prompt into concise search queries (or target URLs) and pulls
+                live public results concurrently without blocking the UI.
+              </p>
+            </div>
+            <div class="step-card">
+              <span class="step-num">STEP 02</span>
+              <h3>Extract, Verify &amp; Recover</h3>
+              <p>
+                Pages are parsed via HTTP or Playwright, checked for thin data or anti-bot walls,
+                and verified cleanly into structured products, prices, contacts, and tables.
+              </p>
+            </div>
+            <div class="step-card">
+              <span class="step-num">STEP 03</span>
+              <h3>Compare, Follow Up &amp; Export</h3>
+              <p>
+                Inspect formatted cards side by side, ask AI follow-ups, open any site in a browser
+                tab, or export to PDF, Excel (<code>.xlsx</code>), CSV, Markdown, or JSON.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Install Guide & Requirements -->
+      <section id="install" class="section">
+        <div class="container install-grid">
+          <div>
+            <span class="section-kicker">INSTALLATION</span>
+            <h2>Get running in 2 minutes</h2>
+            <p class="install-lead">
+              The Windows installer bundles the React desktop UI, Electron shell, and standalone
+              PyInstaller FastAPI backend — no manual Python or Node setup needed.
+            </p>
+
+            <ol class="install-steps">
+              <li>
+                <strong>Download the installer</strong>
+                <span>Click <em>Download for Windows (.exe)</em> above to get <code>AgentX.Setup.0.1.0.exe</code>.</span>
+              </li>
+              <li>
+                <strong>Run Setup</strong>
+                <span>
+                  Double-click the installer. If Windows SmartScreen appears because the binary is
+                  unsigned, select <strong>More info → Run anyway</strong>.
+                </span>
+              </li>
+              <li>
+                <strong>Optional: Add an AI Key in Settings</strong>
+                <span>
+                  Open <strong>Settings → AI Provider &amp; Model Verification</strong>, paste your
+                  NVIDIA NIM, Google Gemini, or Groq key (or point to local Ollama), and click
+                  <strong>Save Key</strong>.
+                </span>
+              </li>
+            </ol>
+          </div>
+
+          <aside class="specs-card">
+            <h3>System Requirements &amp; FAQ</h3>
+            <dl class="specs-list">
+              <div>
+                <dt>Operating System</dt>
+                <dd>Windows 10 or Windows 11 (64-bit / x64)</dd>
+              </div>
+              <div>
+                <dt>Installer Size</dt>
+                <dd><span id="spec-size">150 MB</span> (NSIS standalone installer)</dd>
+              </div>
+              <div>
+                <dt>Browser Support</dt>
+                <dd>Built-in Chromium tabs + automatic Chrome / Microsoft Edge fallback</dd>
+              </div>
+              <div>
+                <dt>User Data Path</dt>
+                <dd><code>%LOCALAPPDATA%\AgentX\backend-data</code> (SQLite DB, reports, <code>.env</code>)</dd>
+              </div>
+              <div>
+                <dt>macOS &amp; Linux</dt>
+                <dd>Run from source via Python 3.12 + Node 20+ (<a href="https://github.com/Prajapatidev99/AgentX#quick-start" target="_blank" rel="noopener noreferrer">Quick Start</a>)</dd>
+              </div>
+            </dl>
+          </aside>
+        </div>
+      </section>
+
+      <!-- Architecture & Security -->
+      <section id="architecture" class="section section-alt">
+        <div class="container">
+          <div class="section-head">
+            <span class="section-kicker">SECURITY &amp; ARCHITECTURE</span>
+            <h2>Hardened local-first design</h2>
+            <p>
+              Built with clear process isolation between untrusted web pages, the renderer UI, and
+              your local filesystem.
+            </p>
+          </div>
+
+          <div class="cards-grid cards-grid-3">
+            <article class="feature-card">
+              <h3>Sandboxed Electron UI</h3>
+              <p>
+                Strict <code>contextIsolation: true</code>, <code>sandbox: true</code>,
+                <code>nodeIntegration: false</code>, Content Security Policy headers, and a
+                typed IPC preload bridge.
+              </p>
+            </article>
+
+            <article class="feature-card">
+              <h3>Ephemeral Loopback Auth</h3>
+              <p>
+                Electron spawns the FastAPI backend on an ephemeral <code>127.0.0.1</code> port with
+                a per-launch 48-char hex Bearer token verified on every REST and WebSocket request.
+              </p>
+            </article>
+
+            <article class="feature-card">
+              <h3>Zero Key Exposure</h3>
+              <p>
+                Provider API keys are saved strictly inside local user data (<code>.env</code>),
+                never stored in browser storage, SQLite memory, or installer bundles, and only ever
+                displayed masked.
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <div class="footer-brand">
+          <img src="./assets/icon.png" alt="" width="24" height="24" />
+          <span>AgentX — AI Web Browser &amp; Workspace</span>
+        </div>
+        <div class="footer-links">
+          <a href="https://github.com/Prajapatidev99/AgentX" target="_blank" rel="noopener noreferrer">Repository</a>
+          <a href="https://github.com/Prajapatidev99/AgentX/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+          <a href="https://github.com/Prajapatidev99/AgentX/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener noreferrer">Architecture Docs</a>
+        </div>
+      </div>
+    </footer>
+
+    <script src="./app.js"></script>
+  </body>
+</html>
