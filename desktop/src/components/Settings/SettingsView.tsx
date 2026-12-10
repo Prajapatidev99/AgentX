@@ -40,7 +40,7 @@ const PROVIDER_DEFAULTS: Record<AIProviderId, { baseUrl: string; sampleModel: st
     sampleModel: 'nvidia/nemotron-3.5-lightning-30b-a3b',
   },
   'hosted-proxy': {
-    baseUrl: 'http://127.0.0.1:8787/v1',
+    baseUrl: 'https://agentx-ai-proxy.prajapatidev9974.workers.dev/v1',
     sampleModel: 'nvidia/nemotron-3.5-lightning-30b-a3b',
   },
   gemini: {

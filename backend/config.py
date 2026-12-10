@@ -51,8 +51,8 @@ class Settings:
     browser_profiles_dir: Path
 
 
-# Optional deployed Cloudflare Worker proxy URL (e.g. "https://agentx-ai-proxy.<subdomain>.workers.dev/v1")
-DEFAULT_AI_PROXY_URL = ""
+# Deployed Cloudflare Worker AI proxy URL
+DEFAULT_AI_PROXY_URL = "https://agentx-ai-proxy.prajapatidev9974.workers.dev/v1"
 
 
 PROVIDER_KEY_ENV_MAP: dict[str, str] = {

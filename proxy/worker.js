@@ -205,6 +205,6 @@ export default {
       });
     }
 
-    return jsonResponse({ error: { message: "Not found" } }, 404);
+    return env.ASSETS ? env.ASSETS.fetch(request) : jsonResponse({ error: { message: "Not found" } }, 404);
   },
 };

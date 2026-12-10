@@ -220,8 +220,9 @@ def test_fastapi_endpoints_and_bearer_auth(tmp_path: Path, monkeypatch: pytest.M
         )
         assert bad_vision.status_code == 400
 
-        # Valid base64 PNG cleanly reports missing_api_key when NVIDIA_API_KEY is unset
+        # Valid base64 PNG cleanly reports missing_api_key when neither key nor proxy is set
         monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
+        monkeypatch.setenv("AGENTX_AI_PROXY_URL", "")
         no_key_vision = client.post(
             "/api/v1/ai/vision",
             headers=headers,
